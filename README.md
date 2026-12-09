@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <b>Police lights and siren in stages for GTA VI.</b><br>
+  <b>Emergency lights and siren in stages for GTA VI.</b><br>
   Tap the siren button once for lights only, again for the siren, and a third time for off.
 </p>
 
@@ -18,8 +18,8 @@
 
 ---
 
-In GTA VI the siren button switches a police car's lights and siren on
-together. Lightbar splits them into stages, so you can run with lights only and
+In GTA VI the siren button switches an emergency vehicle's lights and siren
+on together. Lightbar splits them into stages, so you can run with lights only and
 bring the siren in when you need it. It's a single Luau script for
 [VISE](https://github.com/letilav0/VISE), and it uses the game's own siren
 button, so it works the same on a controller and on the keyboard.
@@ -65,7 +65,7 @@ To remove it, close the game and delete `lightbar.luau`.
 
 ## Use
 
-Get in a police car as the driver and tap the button you already use for the
+Get in an emergency vehicle as the driver and tap the button you already use for the
 siren.
 
 | Tap | Lights | Siren |
@@ -74,8 +74,9 @@ siren.
 | 2nd | On | On |
 | 3rd | Off | Off |
 
-- **Any police car:** any vehicle the game counts as law enforcement or
-  emergency, as long as you're driving it.
+- **Any emergency vehicle:** police cars and anything else the game counts as
+  an emergency vehicle, such as ambulances and fire trucks, as long as you're
+  driving it.
 - **Controller or keyboard:** Lightbar never reads the button itself. The game
   reads it, as it always does, and Lightbar acts on what the lights do. The
   keyboard reaches the game through VISE's mouse-and-keyboard plugin.
@@ -95,15 +96,15 @@ you rename it, keep the name early in the alphabet.
 
 ## In `vise.log`
 
-Lightbar writes one line when you get in or out of a police car and one line
+Lightbar writes one line when you get in or out of an emergency vehicle and one line
 for each stage:
 
 ```
-lightbar: driving a police car: off
+lightbar: driving an emergency vehicle: off
 lightbar: stage 1, lights only (tap 1)
 lightbar: stage 2, lights and siren (tap 2)
 lightbar: stage 0, off (tap 3)
-lightbar: out of the police car: off
+lightbar: out of the emergency vehicle: off
 ```
 
 ## How it works
@@ -111,7 +112,7 @@ lightbar: out of the police car: off
 The game's siren button only switches the lights between off and on. The
 siren's sound is a separate setting on the car that can be muted. So Lightbar:
 
-1. mutes your police car while its lights are off, so the next tap brings the
+1. mutes your vehicle while its lights are off, so the next tap brings the
    lights on silently;
 2. at the second tap, when the game switches the lights off, unmutes the car
    and switches the lights straight back on, now with the siren;
@@ -128,7 +129,7 @@ All of these are in VISE's native table for 1.0.2.1:
 | `PLAYER::PLAYER_PED_ID` | You |
 | `PED::GET_VEHICLE_PED_IS_USING` | The car you're in |
 | `VEHICLE::GET_PED_IN_VEHICLE_SEAT` | Whether you're driving it |
-| `VEHICLE::_IS_LAW_ENFORCEMENT_VEHICLE` | Whether it's a police car |
+| `VEHICLE::_IS_LAW_ENFORCEMENT_VEHICLE` | Police vehicles |
 | `VEHICLE::GET_VEHICLE_CLASS` | Emergency vehicles (class 18) |
 | `VEHICLE::IS_VEHICLE_SIREN_ON` | Whether the lights are on |
 | `VEHICLE::IS_VEHICLE_SIREN_AUDIO_ON` | Whether the siren is sounding |

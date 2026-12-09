@@ -1,5 +1,5 @@
--- Lightbar: police lights and siren in stages, on the game's
--- own siren button. Driving a police car, each tap of that button moves on:
+-- Lightbar: emergency lights and siren in stages, on the game's own siren
+-- button. Driving an emergency vehicle, each tap of that button moves on:
 --   1st tap: lights only, siren silent
 --   2nd tap: lights and siren
 --   3rd tap: both off
@@ -11,7 +11,7 @@
 -- game's toggle, which sets the siren state 0 <-> 1 (lights component +0x60
 -- bits 3-5). Sound is a separate "muted sirens" flag on the car's audio.
 -- So:
---   * whenever your police car's lights are off, the car is muted ahead of
+--   * whenever your vehicle's lights are off, the car is muted ahead of
 --     time (SET_VEHICLE_HAS_MUTED_SIRENS), so the game's next "on" is lights
 --     only, with no blip of siren first;
 --   * at the 2nd tap the game switches the lights off; this script unmutes
@@ -29,7 +29,7 @@
 -- After that first start, reloads run at once as usual.
 
 local LOG = "lightbar: "
-local POLICE_CLASS = 18 -- GET_VEHICLE_CLASS: EMERGENCY
+local EMERGENCY_CLASS = 18 -- GET_VEHICLE_CLASS: EMERGENCY
 local DRIVER_SEAT = -1
 local START_TICKS = 1200 -- loaded within VISE's first ticks = loaded at a game start
 local RESTORE_FRAMES = 3 -- ticks to wait for the lights to come back on at the 2nd tap
@@ -68,34 +68,34 @@ end
 if armed then
 	local NAMES = { [0] = "off", [1] = "lights only", [2] = "lights and siren" }
 
-	local car: string? = nil -- the police car you're driving
+	local car: string? = nil -- the emergency vehicle you're driving
 	local stage = 0
 	local restoring = 0 -- ticks left for the lights to come back on (2nd tap)
 	local frames = 0
-	local police: { [string]: boolean } = {} -- police check per car handle
-	local police_count = 0
+	local emergency: { [string]: boolean } = {} -- emergency check per vehicle handle
+	local emergency_count = 0
 
-	local function is_police_car(h: string): boolean
-		local known = police[h]
+	local function is_emergency_vehicle(h: string): boolean
+		local known = emergency[h]
 		if known ~= nil then
 			return known
 		end
-		if police_count >= 64 then -- handles are reused: keep the cache small and fresh
-			police, police_count = {}, 0
+		if emergency_count >= 64 then -- handles are reused: keep the cache small and fresh
+			emergency, emergency_count = {}, 0
 		end
-		police_count += 1
+		emergency_count += 1
 		local ok, law = call("VEHICLE::_IS_LAW_ENFORCEMENT_VEHICLE", "h->b", h)
 		local yes = ok and law == true
 		if not yes then
 			local ok_c, class = call("VEHICLE::GET_VEHICLE_CLASS", "h->i32", h)
-			yes = ok_c and class == POLICE_CLASS
+			yes = ok_c and class == EMERGENCY_CLASS
 		end
-		police[h] = yes
+		emergency[h] = yes
 		return yes
 	end
 
-	-- The police car you're driving, or nil.
-	local function driven_police_car(): string?
+	-- The emergency vehicle you're driving, or nil.
+	local function driven_emergency_vehicle(): string?
 		local ok, me = call("PLAYER::PLAYER_PED_ID", "->h")
 		if not ok or not vise.native.handle_valid(me) then
 			return nil
@@ -108,7 +108,7 @@ if armed then
 		if not ok_d or driver ~= me then
 			return nil
 		end
-		return if is_police_car(v) then v else nil
+		return if is_emergency_vehicle(v) then v else nil
 	end
 
 	local function lights_on(h: string): boolean?
@@ -143,7 +143,7 @@ if armed then
 			stage = 0
 			mute(h, true) -- the next tap is lights only
 		end
-		log("driving a police car: " .. NAMES[stage])
+		log("driving an emergency vehicle: " .. NAMES[stage])
 	end
 
 	local function get_out(h: string)
@@ -154,12 +154,12 @@ if armed then
 		end
 		car = nil
 		restoring = 0
-		log("out of the police car: " .. NAMES[stage])
+		log("out of the emergency vehicle: " .. NAMES[stage])
 	end
 
 	vise.on_tick(function()
 		frames += 1
-		local now = driven_police_car()
+		local now = driven_emergency_vehicle()
 		local h = car
 		if h ~= nil and now ~= h then
 			get_out(h)
@@ -214,5 +214,5 @@ if armed then
 		end
 	end)
 
-	log("loaded: in a police car, tap the siren button for lights, again for the siren, again for off")
+	log("loaded: in an emergency vehicle, tap the siren button for lights, again for the siren, again for off")
 end
