@@ -1,0 +1,142 @@
+<p align="center">
+  <img src=".github/lightbar-header.svg" alt="Lightbar" width="100%">
+</p>
+
+<p align="center">
+  <b>Police lights and siren in stages for GTA VI.</b><br>
+  Tap the siren button once for lights only, again for the siren, and a third time for off.
+</p>
+
+<p align="center">
+  <a href="https://github.com/keiranross/lightbar/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/keiranross/lightbar?style=flat-square&color=2b3240&label=release"></a>
+  <img alt="GTA VI 1.0.2.1" src="https://img.shields.io/badge/GTA%20VI-1.0.2.1-E81B2C?style=flat-square">
+  <img alt="Built for VISE" src="https://img.shields.io/badge/built%20for-VISE-2160F0?style=flat-square">
+  <img alt="One Luau script" src="https://img.shields.io/badge/Luau-one%20script-2b3240?style=flat-square">
+  <img alt="Controller and keyboard" src="https://img.shields.io/badge/controller%20%2B%20keyboard-yes-2b3240?style=flat-square">
+  <img alt="License: GPL-3.0" src="https://img.shields.io/badge/license-GPL--3.0-2b3240?style=flat-square">
+</p>
+
+---
+
+In GTA VI the siren button switches a police car's lights and siren on
+together. Lightbar splits them into stages, so you can run with lights only and
+bring the siren in when you need it. It's a single Luau script for
+[VISE](https://github.com/letilav0/VISE), and it uses the game's own siren
+button, so it works the same on a controller and on the keyboard.
+
+<table>
+  <tr>
+    <th width="33%">1st tap</th>
+    <th width="33%">2nd tap</th>
+    <th width="33%">3rd tap</th>
+  </tr>
+  <tr>
+    <td><img src=".github/stage-1.svg" alt="Light bar lit red and blue, speaker muted" width="100%"></td>
+    <td><img src=".github/stage-2.svg" alt="Light bar lit red and blue, speaker sounding" width="100%"></td>
+    <td><img src=".github/stage-3.svg" alt="Light bar dark, speaker muted" width="100%"></td>
+  </tr>
+  <tr>
+    <td align="center"><b>Lights only</b><br>the siren stays silent</td>
+    <td align="center"><b>Lights and siren</b><br>the lights stay on</td>
+    <td align="center"><b>Off</b><br>both switch off</td>
+  </tr>
+</table>
+
+## Install
+
+You need GTA VI **1.0.2.1** on PC and **[VISE](https://github.com/letilav0/VISE)**.
+
+1. Install VISE into your game folder by following its README. The
+   [latest release](https://github.com/letilav0/VISE/releases/latest) has
+   everything Lightbar needs.
+2. Download `lightbar.luau` from the
+   [latest release](https://github.com/keiranross/lightbar/releases/latest)
+   and copy it into the `scripts` folder VISE loads Luau scripts from.
+3. Start the game.
+
+> [!NOTE]
+> The first time you install it, start the game after copying the file in.
+> Copied into a game that's already running, Lightbar waits for the next start
+> and writes one line to `vise.log` saying so. After that first start, updates
+> work like any VISE script: copy the new file over the old one and VISE
+> reloads it at once.
+
+To remove it, close the game and delete `lightbar.luau`.
+
+## Use
+
+Get in a police car as the driver and tap the button you already use for the
+siren.
+
+| Tap | Lights | Siren |
+|---|---|---|
+| 1st | On | Off |
+| 2nd | On | On |
+| 3rd | Off | Off |
+
+- **Any police car:** any vehicle the game counts as law enforcement or
+  emergency, as long as you're driving it.
+- **Controller or keyboard:** Lightbar never reads the button itself. The game
+  reads it, as it always does, and Lightbar acts on what the lights do. The
+  keyboard reaches the game through VISE's mouse-and-keyboard plugin.
+- **Getting out:** with lights only, Lightbar leaves the lights as they are,
+  still silent. With everything off, the car gets its normal siren back for whoever drives it
+  next.
+- **Already lit:** get into a car whose lights are already on and Lightbar
+  picks up from the stage it's in.
+
+## With other scripts
+
+Scripts that check whether a car's lights are on (`IS_VEHICLE_SIREN_ON`) see
+lights only as on and the third tap as off. At the second tap the game switches
+the lights off for a moment before Lightbar puts them back on. VISE runs scripts
+in file-name order, so scripts named after `lightbar.luau` never see that. If
+you rename it, keep the name early in the alphabet.
+
+## In `vise.log`
+
+Lightbar writes one line when you get in or out of a police car and one line
+for each stage:
+
+```
+lightbar: driving a police car: off
+lightbar: stage 1, lights only (tap 1)
+lightbar: stage 2, lights and siren (tap 2)
+lightbar: stage 0, off (tap 3)
+lightbar: out of the police car: off
+```
+
+## How it works
+
+The game's siren button only switches the lights between off and on. The
+siren's sound is a separate setting on the car that can be muted. So Lightbar:
+
+1. mutes your police car while its lights are off, so the next tap brings the
+   lights on silently;
+2. at the second tap, when the game switches the lights off, unmutes the car
+   and switches the lights straight back on, now with the siren;
+3. leaves the third tap's "off" alone and mutes the car again, ready for the
+   next tap.
+
+<details>
+<summary>Natives it calls</summary>
+
+All of these are in VISE's native table for 1.0.2.1:
+
+| Native | What for |
+|---|---|
+| `PLAYER::PLAYER_PED_ID` | You |
+| `PED::GET_VEHICLE_PED_IS_USING` | The car you're in |
+| `VEHICLE::GET_PED_IN_VEHICLE_SEAT` | Whether you're driving it |
+| `VEHICLE::_IS_LAW_ENFORCEMENT_VEHICLE` | Whether it's a police car |
+| `VEHICLE::GET_VEHICLE_CLASS` | Emergency vehicles (class 18) |
+| `VEHICLE::IS_VEHICLE_SIREN_ON` | Whether the lights are on |
+| `VEHICLE::IS_VEHICLE_SIREN_AUDIO_ON` | Whether the siren is sounding |
+| `VEHICLE::SET_VEHICLE_HAS_MUTED_SIRENS` | Muting and unmuting the siren |
+| `VEHICLE::_SET_VEHICLE_SPECIAL_LIGHTS` | Switching the lights back on at the second tap |
+
+</details>
+
+## License
+
+Lightbar is free software under the [GNU General Public License v3.0](LICENSE).
