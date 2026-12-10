@@ -24,9 +24,35 @@
 -- off lasts until this script's next tick, and VISE ticks scripts in file-name
 -- order: scripts named after this one never see it, so keep the name early.
 --
+-- The siren blip: pushing the left stick up while you drive sets a sound flag
+-- of its own on the car (audio flag 0x1D, while the game reads
+-- INPUT_VEH_MOVE_UD below -0.65). With stick_blip off this script switches
+-- that stick action off for the frame (PAD::DISABLE_CONTROL_ACTION, as the
+-- game's own scripts do) whenever it reads the stick pushed up, so the game
+-- reads it as centred. Pushing it down is left to the game.
+--
 -- Not while the game runs: a game that was already running when this file
 -- first appeared doesn't get it until its next start (one log line says so).
 -- After that first start, reloads run at once as usual.
+
+-- Settings: change a value and save the file; VISE reloads the script.
+local SETTINGS = {
+	-- The siren blip when you push the left stick up while driving.
+	-- false: pushing the stick up does nothing to the siren.
+	-- true: the game's blip, as without this script.
+	stick_blip = false,
+
+	-- The lights-only stage.
+	-- true: tap once for lights only, again for the siren, again for off.
+	-- false: the siren button works as in the game (lights and siren
+	-- together, then off); stick_blip still applies.
+	lights_only = true,
+
+	-- Which vehicles this script handles.
+	-- false: every emergency vehicle (police cars, ambulances, fire trucks).
+	-- true: police vehicles only; the others keep the game's siren.
+	police_only = false,
+}
 
 local LOG = "lightbar: "
 local EMERGENCY_CLASS = 18 -- GET_VEHICLE_CLASS: EMERGENCY
@@ -34,6 +60,15 @@ local DRIVER_SEAT = -1
 local START_TICKS = 1200 -- loaded within VISE's first ticks = loaded at a game start
 local RESTORE_FRAMES = 3 -- ticks to wait for the lights to come back on at the 2nd tap
 local AUDIO_CHECK_FRAMES = 30 -- how often lights only checks that the siren is still silent
+local PLAYER_CONTROL = 0
+local INPUT_VEH_MOVE_UD = 0x8A81C00C -- left stick up/down in a vehicle, -1 up to 1 down
+local STICK_UP = -0.3 -- the game blips below -0.65; hold it back from a bit before
+local STICK_DOWN = 0.65
+local PUSH_END_TICKS = 10 -- ticks without the stick up that end a push
+local STICK_LINES = 3 -- log lines about the stick per load (the first pushes only)
+
+-- One push of the stick up: its first and last tick, ticks held back, lowest read.
+type Push = { first: number, last: number, held: number, low: number }
 
 local function log(m: string)
 	vise.log(LOG .. m)
@@ -51,6 +86,18 @@ local function call(name: string, sig: string, ...: any): (boolean, any)
 	end
 	return true, a
 end
+
+local function setting(name: string, default: boolean): boolean
+	local v = (SETTINGS :: any)[name]
+	if type(v) == "boolean" then
+		return v
+	end
+	log("setting " .. name .. " should be true or false: using " .. tostring(default))
+	return default
+end
+local STICK_BLIP = setting("stick_blip", false)
+local LIGHTS_ONLY = setting("lights_only", true)
+local POLICE_ONLY = setting("police_only", false)
 
 -- Started in a game that was already running? Then wait for the next start.
 local armed = vise.storage.get("armed") == true
@@ -74,6 +121,9 @@ if armed then
 	local frames = 0
 	local emergency: { [string]: boolean } = {} -- emergency check per vehicle handle
 	local emergency_count = 0
+	local push: Push? = nil -- the stick pushed up now
+	local stick_lines = 0
+	local stick_down = false
 
 	local function is_emergency_vehicle(h: string): boolean
 		local known = emergency[h]
@@ -86,7 +136,7 @@ if armed then
 		emergency_count += 1
 		local ok, law = call("VEHICLE::_IS_LAW_ENFORCEMENT_VEHICLE", "h->b", h)
 		local yes = ok and law == true
-		if not yes then
+		if not yes and not POLICE_ONLY then
 			local ok_c, class = call("VEHICLE::GET_VEHICLE_CLASS", "h->i32", h)
 			yes = ok_c and class == EMERGENCY_CLASS
 		end
@@ -133,11 +183,64 @@ if armed then
 		log("stage " .. n .. ", " .. NAMES[n] .. " (" .. why .. ")")
 	end
 
+	local function stick_line(m: string)
+		if stick_lines < STICK_LINES then
+			stick_lines += 1
+			log(m)
+		end
+	end
+
+	-- A push of the stick up has ended: one line on how it went (the first
+	-- few only). Every tick of it should have been held back.
+	local function end_push()
+		local p = push
+		if p ~= nil then
+			push = nil
+			stick_line(string.format("stick up held back from the siren blip: %d of %d ticks, lowest read %.2f",
+				p.held, p.last - p.first + 1, p.low))
+		end
+	end
+
+	-- Each tick in the vehicle with stick_blip off: the stick pushed up is
+	-- switched off for this frame, so the game reads it as centred.
+	local function hold_stick()
+		local ok, v = call("PAD::GET_CONTROL_NORMAL", "i32,u32->f32", PLAYER_CONTROL, INPUT_VEH_MOVE_UD)
+		if not ok or type(v) ~= "number" then
+			return
+		end
+		if v < STICK_UP then
+			call("PAD::DISABLE_CONTROL_ACTION", "i32,u32,b->", PLAYER_CONTROL, INPUT_VEH_MOVE_UD, false)
+			local p = push
+			if p == nil then
+				push = { first = frames, last = frames, held = 1, low = v }
+			else
+				p.last = frames
+				p.held += 1
+				p.low = math.min(p.low, v)
+			end
+		else
+			local p = push
+			if p ~= nil and frames - p.last >= PUSH_END_TICKS then
+				end_push()
+			end
+		end
+		-- Down is left to the game; noted once a push, for the first few.
+		local down = v > STICK_DOWN
+		if down and not stick_down then
+			stick_line(string.format("stick down (read %.2f): left to the game", v))
+		end
+		stick_down = down
+	end
+
 	local function get_in(h: string)
 		car = h
 		restoring = 0
 		local on = lights_on(h)
-		if on == true then
+		if not LIGHTS_ONLY then
+			-- The game's own siren: undo a mute from an earlier load.
+			mute(h, false)
+			stage = if on == true then 2 else 0
+		elseif on == true then
 			stage = if sound_on(h) then 2 else 1
 		else
 			stage = 0
@@ -149,9 +252,11 @@ if armed then
 	local function get_out(h: string)
 		-- Lights off: the car gets its siren back for whoever drives it next.
 		-- Lights only stays muted, as you left it.
-		if vise.native.handle_valid(h) and stage == 0 then
+		if LIGHTS_ONLY and vise.native.handle_valid(h) and stage == 0 then
 			mute(h, false)
 		end
+		end_push()
+		stick_down = false
 		car = nil
 		restoring = 0
 		log("out of the emergency vehicle: " .. NAMES[stage])
@@ -165,6 +270,9 @@ if armed then
 			get_out(h)
 			h = nil
 		end
+		if now ~= nil and not STICK_BLIP then
+			hold_stick()
+		end
 		if now ~= nil and h == nil then
 			get_in(now)
 			return
@@ -174,6 +282,13 @@ if armed then
 		end
 		local on = lights_on(h)
 		if on == nil then
+			return
+		end
+		if not LIGHTS_ONLY then
+			local s = if on then 2 else 0
+			if s ~= stage then
+				set_stage(s, "siren button")
+			end
 			return
 		end
 		if restoring > 0 then
@@ -214,5 +329,10 @@ if armed then
 		end
 	end)
 
-	log("loaded: in an emergency vehicle, tap the siren button for lights, again for the siren, again for off")
+	local which = if POLICE_ONLY then "a police vehicle" else "an emergency vehicle"
+	local taps = if LIGHTS_ONLY
+		then "tap the siren button for lights, again for the siren, again for off"
+		else "the siren button works as in the game"
+	local blip = if STICK_BLIP then "the stick up blips the siren" else "no siren blip from the stick"
+	log("loaded: in " .. which .. ", " .. taps .. "; " .. blip)
 end

@@ -22,7 +22,8 @@ In GTA VI the siren button switches an emergency vehicle's lights and siren
 on together. Lightbar splits them into stages, so you can run with lights only and
 bring the siren in when you need it. It's a single Luau script for
 [VISE](https://github.com/letilav0/VISE), and it uses the game's own siren
-button, so it works the same on a controller and on the keyboard.
+button, so it works the same on a controller and on the keyboard. It also stops
+the siren blip you get from pushing the left stick up.
 
 <table>
   <tr>
@@ -76,7 +77,11 @@ siren.
 
 - **Any emergency vehicle:** police cars and anything else the game counts as
   an emergency vehicle, such as ambulances and fire trucks, as long as you're
-  driving it.
+  driving it. You can limit it to police vehicles in the [settings](#settings).
+- **No stick blip:** in the game, pushing the left stick up while you drive
+  blips the siren. Lightbar stops that, so the siren only sounds when you
+  bring it in. Pushing the stick down is left to the game. You
+  can have the blip back in the [settings](#settings).
 - **Controller or keyboard:** Lightbar never reads the button itself. The game
   reads it, as it always does, and Lightbar acts on what the lights do. The
   keyboard reaches the game through VISE's mouse-and-keyboard plugin.
@@ -85,6 +90,29 @@ siren.
   next.
 - **Already lit:** get into a car whose lights are already on and Lightbar
   picks up from the stage it's in.
+
+## Settings
+
+The settings are at the top of `lightbar.luau`. Open it in a text editor, set a
+value to `true` or `false` and save. VISE reloads the script at once, even
+while the game is running.
+
+```lua
+local SETTINGS = {
+	stick_blip = false,
+	lights_only = true,
+	police_only = false,
+}
+```
+
+| Setting | Default | What it does |
+|---|---|---|
+| `stick_blip` | `false` | `false`: pushing the left stick up while you drive does nothing to the siren. `true`: the game's blip, as without Lightbar. |
+| `lights_only` | `true` | `true`: the three stages above. `false`: the siren button works as in the game, lights and siren together and then off. `stick_blip` still applies. |
+| `police_only` | `false` | `false`: every emergency vehicle. `true`: police vehicles only; ambulances, fire trucks and the rest keep the game's siren. |
+
+A value that isn't `true` or `false` falls back to the default, and
+`vise.log` says so.
 
 ## With other scripts
 
@@ -107,6 +135,13 @@ lightbar: stage 0, off (tap 3)
 lightbar: out of the emergency vehicle: off
 ```
 
+For the first few stick pushes after it loads, it also writes how the push went:
+
+```
+lightbar: stick up held back from the siren blip: 24 of 24 ticks, lowest read -1.00
+lightbar: stick down (read 0.98): left to the game
+```
+
 ## How it works
 
 The game's siren button only switches the lights between off and on. The
@@ -118,6 +153,12 @@ siren's sound is a separate setting on the car that can be muted. So Lightbar:
    and switches the lights straight back on, now with the siren;
 3. leaves the third tap's "off" alone and mutes the car again, ready for the
    next tap.
+
+The stick blip is a sound of its own, apart from the siren stages: the game
+plays it while it reads the left stick pushed up. With `stick_blip` off,
+Lightbar reads the stick every frame and, while it's pushed up, switches that
+one stick action off for the frame, the way the game's own scripts block a
+control. The game then reads the stick as centred.
 
 <details>
 <summary>Natives it calls</summary>
@@ -135,6 +176,8 @@ All of these are in VISE's native table for 1.0.2.1:
 | `VEHICLE::IS_VEHICLE_SIREN_AUDIO_ON` | Whether the siren is sounding |
 | `VEHICLE::SET_VEHICLE_HAS_MUTED_SIRENS` | Muting and unmuting the siren |
 | `VEHICLE::_SET_VEHICLE_SPECIAL_LIGHTS` | Switching the lights back on at the second tap |
+| `PAD::GET_CONTROL_NORMAL` | Whether the left stick is pushed up |
+| `PAD::DISABLE_CONTROL_ACTION` | Holding the stick back from the siren for a frame |
 
 </details>
 
