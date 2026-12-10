@@ -27,9 +27,14 @@
 -- The siren blip: pushing the left stick up while you drive sets a sound flag
 -- of its own on the car (audio flag 0x1D, while the game reads
 -- INPUT_VEH_MOVE_UD below -0.65). With stick_blip off this script switches
--- that stick action off for the frame (PAD::DISABLE_CONTROL_ACTION, as the
--- game's own scripts do) whenever it reads the stick pushed up, so the game
--- reads it as centred. Pushing it down is left to the game.
+-- that stick action off (PAD::DISABLE_CONTROL_ACTION, as the game's own
+-- scripts do) on every tick you drive, so the game reads the stick as centred.
+-- It can't react to a push instead: every read of a switched-off action gives
+-- 0, the switch-off lasts into the next tick, and VISE ticks (22-38 a second
+-- live) miss game frames. Live 2026-12-10 that let the game see every other
+-- frame of a push and the blip kept restarting. A tick where the stick's
+-- separate down-only action reads a push down skips the switch-off, so the
+-- game still gets pushes down.
 --
 -- Not while the game runs: a game that was already running when this file
 -- first appeared doesn't get it until its next start (one log line says so).
@@ -61,14 +66,11 @@ local START_TICKS = 1200 -- loaded within VISE's first ticks = loaded at a game 
 local RESTORE_FRAMES = 3 -- ticks to wait for the lights to come back on at the 2nd tap
 local AUDIO_CHECK_FRAMES = 30 -- how often lights only checks that the siren is still silent
 local PLAYER_CONTROL = 0
-local INPUT_VEH_MOVE_UD = 0x8A81C00C -- left stick up/down in a vehicle, -1 up to 1 down
-local STICK_UP = -0.3 -- the game blips below -0.65; hold it back from a bit before
-local STICK_DOWN = 0.65
-local PUSH_END_TICKS = 10 -- ticks without the stick up that end a push
+local INPUT_VEH_MOVE_UD = 0x8A81C00C -- left stick up/down in a vehicle: the siren reads this one
+local INPUT_VEH_MOVE_UP_ONLY = 0xDEBD7EF6 -- the stick's up half alone (log lines only)
+local INPUT_VEH_MOVE_DOWN_ONLY = 0x16D73E1D -- the stick's down half alone
+local STICK_PUSHED = 0.3 -- a half-axis read past this is a push
 local STICK_LINES = 3 -- log lines about the stick per load (the first pushes only)
-
--- One push of the stick up: its first and last tick, ticks held back, lowest read.
-type Push = { first: number, last: number, held: number, low: number }
 
 local function log(m: string)
 	vise.log(LOG .. m)
@@ -121,8 +123,8 @@ if armed then
 	local frames = 0
 	local emergency: { [string]: boolean } = {} -- emergency check per vehicle handle
 	local emergency_count = 0
-	local push: Push? = nil -- the stick pushed up now
 	local stick_lines = 0
+	local stick_up = false -- for the log lines: a push in progress
 	local stick_down = false
 
 	local function is_emergency_vehicle(h: string): boolean
@@ -190,46 +192,30 @@ if armed then
 		end
 	end
 
-	-- A push of the stick up has ended: one line on how it went (the first
-	-- few only). Every tick of it should have been held back.
-	local function end_push()
-		local p = push
-		if p ~= nil then
-			push = nil
-			stick_line(string.format("stick up held back from the siren blip: %d of %d ticks, lowest read %.2f",
-				p.held, p.last - p.first + 1, p.low))
-		end
-	end
-
-	-- Each tick in the vehicle with stick_blip off: the stick pushed up is
-	-- switched off for this frame, so the game reads it as centred.
+	-- Each tick in the vehicle with stick_blip off: the stick's up/down is
+	-- switched off, so the game reads it as centred, unless the down-only half
+	-- reads a push down (left to the game). If that half is switched off along
+	-- with it, it reads 0 and pushes down are held back too.
 	local function hold_stick()
-		local ok, v = call("PAD::GET_CONTROL_NORMAL", "i32,u32->f32", PLAYER_CONTROL, INPUT_VEH_MOVE_UD)
-		if not ok or type(v) ~= "number" then
-			return
-		end
-		if v < STICK_UP then
+		local ok_d, down_read = call("PAD::GET_CONTROL_NORMAL", "i32,u32->f32", PLAYER_CONTROL, INPUT_VEH_MOVE_DOWN_ONLY)
+		-- Positive only: a read that went negative for a push up must not let it through.
+		local down = ok_d and type(down_read) == "number" and down_read > STICK_PUSHED
+		if not down then
 			call("PAD::DISABLE_CONTROL_ACTION", "i32,u32,b->", PLAYER_CONTROL, INPUT_VEH_MOVE_UD, false)
-			local p = push
-			if p == nil then
-				push = { first = frames, last = frames, held = 1, low = v }
-			else
-				p.last = frames
-				p.held += 1
-				p.low = math.min(p.low, v)
-			end
-		else
-			local p = push
-			if p ~= nil and frames - p.last >= PUSH_END_TICKS then
-				end_push()
-			end
 		end
-		-- Down is left to the game; noted once a push, for the first few.
-		local down = v > STICK_DOWN
 		if down and not stick_down then
-			stick_line(string.format("stick down (read %.2f): left to the game", v))
+			stick_line(string.format("stick down (down-only read %.2f): let through to the game", down_read))
 		end
 		stick_down = down
+		-- The up half, for one line a push (the first few).
+		if stick_lines < STICK_LINES then
+			local ok_u, up_read = call("PAD::GET_CONTROL_NORMAL", "i32,u32->f32", PLAYER_CONTROL, INPUT_VEH_MOVE_UP_ONLY)
+			local up = ok_u and type(up_read) == "number" and math.abs(up_read) > STICK_PUSHED
+			if up and not stick_up then
+				stick_line(string.format("stick up (up-only read %.2f): held back from the siren", up_read))
+			end
+			stick_up = up
+		end
 	end
 
 	local function get_in(h: string)
@@ -255,7 +241,7 @@ if armed then
 		if LIGHTS_ONLY and vise.native.handle_valid(h) and stage == 0 then
 			mute(h, false)
 		end
-		end_push()
+		stick_up = false
 		stick_down = false
 		car = nil
 		restoring = 0

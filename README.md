@@ -80,7 +80,7 @@ siren.
   driving it. You can limit it to police vehicles in the [settings](#settings).
 - **No stick blip:** in the game, pushing the left stick up while you drive
   blips the siren. Lightbar stops that, so the siren only sounds when you
-  bring it in. Pushing the stick down is left to the game. You
+  bring it in. Pushing the stick down still reaches the game. You
   can have the blip back in the [settings](#settings).
 - **Controller or keyboard:** Lightbar never reads the button itself. The game
   reads it, as it always does, and Lightbar acts on what the lights do. The
@@ -135,11 +135,11 @@ lightbar: stage 0, off (tap 3)
 lightbar: out of the emergency vehicle: off
 ```
 
-For the first few stick pushes after it loads, it also writes how the push went:
+For the first few stick pushes after it loads, it also writes a line:
 
 ```
-lightbar: stick up held back from the siren blip: 24 of 24 ticks, lowest read -1.00
-lightbar: stick down (read 0.98): left to the game
+lightbar: stick up (up-only read 1.00): held back from the siren
+lightbar: stick down (down-only read 0.98): let through to the game
 ```
 
 ## How it works
@@ -156,9 +156,12 @@ siren's sound is a separate setting on the car that can be muted. So Lightbar:
 
 The stick blip is a sound of its own, apart from the siren stages: the game
 plays it while it reads the left stick pushed up. With `stick_blip` off,
-Lightbar reads the stick every frame and, while it's pushed up, switches that
-one stick action off for the frame, the way the game's own scripts block a
-control. The game then reads the stick as centred.
+Lightbar keeps the stick's up/down switched off the whole time you drive, the
+way the game's own scripts block a control, so the game reads the stick as
+centred. Waiting to see a push first doesn't work: scripts don't run on every
+frame, and the game hears the frames in between. Lightbar watches the
+stick's separate down-only input, and while that shows a push down it lets the
+stick through, so pushes down still reach the game.
 
 <details>
 <summary>Natives it calls</summary>
@@ -176,8 +179,8 @@ All of these are in VISE's native table for 1.0.2.1:
 | `VEHICLE::IS_VEHICLE_SIREN_AUDIO_ON` | Whether the siren is sounding |
 | `VEHICLE::SET_VEHICLE_HAS_MUTED_SIRENS` | Muting and unmuting the siren |
 | `VEHICLE::_SET_VEHICLE_SPECIAL_LIGHTS` | Switching the lights back on at the second tap |
-| `PAD::GET_CONTROL_NORMAL` | Whether the left stick is pushed up |
-| `PAD::DISABLE_CONTROL_ACTION` | Holding the stick back from the siren for a frame |
+| `PAD::GET_CONTROL_NORMAL` | Whether the left stick is pushed down (or up, for the log) |
+| `PAD::DISABLE_CONTROL_ACTION` | Keeping the stick's up/down away from the siren |
 
 </details>
 
