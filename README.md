@@ -161,7 +161,10 @@ way the game's own scripts block a control, so the game reads the stick as
 centred. Waiting to see a push first doesn't work: scripts don't run on every
 frame, and the game hears the frames in between. Lightbar watches the
 stick's separate down-only input, and while that shows a push down it lets the
-stick through, so pushes down still reach the game.
+stick through, so pushes down still reach the game. When the stick's up-only
+input shows a push up, Lightbar also debounces the stick: the game then
+ignores it on every frame until you let go, including frames where no script
+runs.
 
 <details>
 <summary>Natives it calls</summary>
@@ -179,8 +182,9 @@ All of these are in VISE's native table for 1.0.2.1:
 | `VEHICLE::IS_VEHICLE_SIREN_AUDIO_ON` | Whether the siren is sounding |
 | `VEHICLE::SET_VEHICLE_HAS_MUTED_SIRENS` | Muting and unmuting the siren |
 | `VEHICLE::_SET_VEHICLE_SPECIAL_LIGHTS` | Switching the lights back on at the second tap |
-| `PAD::GET_CONTROL_NORMAL` | Whether the left stick is pushed down (or up, for the log) |
+| `PAD::GET_CONTROL_NORMAL` | Whether the left stick is pushed up or down |
 | `PAD::DISABLE_CONTROL_ACTION` | Keeping the stick's up/down away from the siren |
+| `PAD::_DEBOUNCE_CONTROL_ACTION` | Holding a push up away from the siren until you let go |
 
 </details>
 

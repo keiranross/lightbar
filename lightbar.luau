@@ -35,6 +35,12 @@
 -- frame of a push and the blip kept restarting. A tick where the stick's
 -- separate down-only action reads a push down skips the switch-off, so the
 -- game still gets pushes down.
+-- Every-tick switch-off still let the odd blip through live (a game frame
+-- with no VISE tick). So while the up-only half reads a push, each tick also
+-- calls PAD::_DEBOUNCE_CONTROL_ACTION on the stick action: the game marks the
+-- stick's input as debounced (0x41CC940, bit 2 of the source +0x6C; state 3
+-- on each bound value, 0x14F3840) and clears that only once the stick is back
+-- at 0 (0x41CC320), so the hold lasts on frames without a tick too.
 --
 -- Not while the game runs: a game that was already running when this file
 -- first appeared doesn't get it until its next start (one log line says so).
@@ -67,9 +73,10 @@ local RESTORE_FRAMES = 3 -- ticks to wait for the lights to come back on at the 
 local AUDIO_CHECK_FRAMES = 30 -- how often lights only checks that the siren is still silent
 local PLAYER_CONTROL = 0
 local INPUT_VEH_MOVE_UD = 0x8A81C00C -- left stick up/down in a vehicle: the siren reads this one
-local INPUT_VEH_MOVE_UP_ONLY = 0xDEBD7EF6 -- the stick's up half alone (log lines only)
+local INPUT_VEH_MOVE_UP_ONLY = 0xDEBD7EF6 -- the stick's up half alone
 local INPUT_VEH_MOVE_DOWN_ONLY = 0x16D73E1D -- the stick's down half alone
 local STICK_PUSHED = 0.3 -- a half-axis read past this is a push
+local STICK_LEAVING = 0.1 -- an up-only read past this is debounced (the game blips at 0.65)
 local STICK_LINES = 3 -- log lines about the stick per load (the first pushes only)
 
 local function log(m: string)
@@ -207,15 +214,18 @@ if armed then
 			stick_line(string.format("stick down (down-only read %.2f): let through to the game", down_read))
 		end
 		stick_down = down
-		-- The up half, for one line a push (the first few).
-		if stick_lines < STICK_LINES then
-			local ok_u, up_read = call("PAD::GET_CONTROL_NORMAL", "i32,u32->f32", PLAYER_CONTROL, INPUT_VEH_MOVE_UP_ONLY)
-			local up = ok_u and type(up_read) == "number" and math.abs(up_read) > STICK_PUSHED
-			if up and not stick_up then
-				stick_line(string.format("stick up (up-only read %.2f): held back from the siren", up_read))
-			end
-			stick_up = up
+		-- The up half: debounced as soon as it leaves the centre, so the game
+		-- holds it at 0 until the stick is let go, ticks or no ticks.
+		local ok_u, up_read = call("PAD::GET_CONTROL_NORMAL", "i32,u32->f32", PLAYER_CONTROL, INPUT_VEH_MOVE_UP_ONLY)
+		local leaving = ok_u and type(up_read) == "number" and up_read > STICK_LEAVING
+		if leaving then
+			call("PAD::_DEBOUNCE_CONTROL_ACTION", "i32,u32->", PLAYER_CONTROL, INPUT_VEH_MOVE_UD)
 		end
+		local up = leaving and up_read > STICK_PUSHED
+		if up and not stick_up then
+			stick_line(string.format("stick up (up-only read %.2f): held back from the siren", up_read))
+		end
+		stick_up = up
 	end
 
 	local function get_in(h: string)
