@@ -82,6 +82,10 @@ siren.
   blips the siren. Lightbar stops that, so the siren only sounds when you
   bring it in. Pushing the stick down still reaches the game. You
   can have the blip back in the [settings](#settings).
+
+> [!NOTE]
+> Stopping the stick blip isn't perfect. Very rarely a quick push still gets a
+> short blip out, when the stick reaches the game before Lightbar sees it.
 - **Controller or keyboard:** Lightbar never reads the button itself. The game
   reads it, as it always does, and Lightbar acts on what the lights do. The
   keyboard reaches the game through VISE's mouse-and-keyboard plugin.
@@ -164,7 +168,8 @@ stick's separate down-only input, and while that shows a push down it lets the
 stick through, so pushes down still reach the game. When the stick's up-only
 input shows a push up, Lightbar also debounces the stick: the game then
 ignores it on every frame until you let go, including frames where no script
-runs.
+runs. The one gap is the start of a push: a quick flick can reach the game in a
+frame before Lightbar's next look at the stick, and then the blip sounds.
 
 <details>
 <summary>Natives it calls</summary>
