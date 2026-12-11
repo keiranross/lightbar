@@ -130,6 +130,35 @@ if armed then
 	local frames = 0
 	local emergency: { [string]: boolean } = {} -- emergency check per vehicle handle
 	local emergency_count = 0
+
+	-- Vehicles another script names as emergency vehicles, for police cars the
+	-- game doesn't count as police (viDuty's white Key Lento car): event
+	-- lightbar.emergency_vehicle { car = the handle as 32 hex digits }.
+	local named: { [string]: boolean } = {}
+	local named_count = 0
+	local function to_hex(s: string): string
+		return (string.gsub(s, ".", function(c: string): string
+			return string.format("%02x", string.byte(c))
+		end))
+	end
+	local ok_on, why_not = pcall(vise.events.on, "lightbar.emergency_vehicle", function(p: any)
+		if type(p) ~= "table" or type(p.car) ~= "string" or #p.car ~= 32 then
+			return
+		end
+		local k = string.lower(p.car)
+		if not named[k] then
+			if named_count >= 16 then
+				named, named_count = {}, 0
+			end
+			named_count += 1
+			named[k] = true
+			emergency, emergency_count = {}, 0 -- checked again
+			log("another script named an emergency vehicle: " .. k)
+		end
+	end)
+	if not ok_on then
+		log("can't hear other scripts' emergency vehicles: " .. tostring(why_not))
+	end
 	local stick_lines = 0
 	local stick_up = false -- for the log lines: a push in progress
 	local stick_down = false
@@ -143,6 +172,10 @@ if armed then
 			emergency, emergency_count = {}, 0
 		end
 		emergency_count += 1
+		if named[to_hex(h)] then
+			emergency[h] = true
+			return true
+		end
 		local ok, law = call("VEHICLE::_IS_LAW_ENFORCEMENT_VEHICLE", "h->b", h)
 		local yes = ok and law == true
 		if not yes and not POLICE_ONLY then
