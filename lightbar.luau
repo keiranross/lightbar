@@ -3,6 +3,8 @@
 --   1st tap: lights only, siren silent
 --   2nd tap: lights and siren
 --   3rd tap: both off
+-- To switch the lights off without the siren: tap twice quickly from lights
+-- only (quick_off below), or press the off key (O on the keyboard).
 -- It works with any controller or with the keyboard, because it never reads
 -- the button itself: the game's own toggle does that (the keyboard reaches it
 -- through vise-mnk's virtual pad).
@@ -63,6 +65,17 @@ local SETTINGS = {
 	-- false: every emergency vehicle (police cars, ambulances, fire trucks).
 	-- true: police vehicles only; the others keep the game's siren.
 	police_only = false,
+
+	-- Lights off without the siren, on a controller or the keyboard: from
+	-- lights only, tap the siren button twice within this many seconds. The
+	-- siren then waits this long after a tap before it sounds, in case a
+	-- second tap follows. 0: no quick off, the siren sounds at once.
+	quick_off = 0.4,
+
+	-- A keyboard key that switches the lights (and siren) off at once, from
+	-- any stage. "" for none. O is free in viDuty and in vise-mnk's default
+	-- keys; pick another if your bindings use it.
+	off_key = "O",
 }
 
 local LOG = "lightbar: "
@@ -104,9 +117,52 @@ local function setting(name: string, default: boolean): boolean
 	log("setting " .. name .. " should be true or false: using " .. tostring(default))
 	return default
 end
+local function number_setting(name: string, default: number): number
+	local v = (SETTINGS :: any)[name]
+	if type(v) == "number" and v >= 0 and v <= 3 then
+		return v
+	end
+	log("setting " .. name .. " should be a number of seconds from 0 to 3: using " .. tostring(default))
+	return default
+end
+local function key_setting(name: string, default: string): string
+	local v = (SETTINGS :: any)[name]
+	if type(v) == "string" and #v <= 16 then
+		return string.upper(v)
+	end
+	log("setting " .. name .. " should be a key name in quotes: using " .. default)
+	return default
+end
 local STICK_BLIP = setting("stick_blip", false)
 local LIGHTS_ONLY = setting("lights_only", true)
 local POLICE_ONLY = setting("police_only", false)
+local QUICK_OFF = number_setting("quick_off", 0.4)
+local OFF_KEY = key_setting("off_key", "O")
+
+-- Seconds, for quick_off. os.clock if VISE has it, else counted ticks at 30 a second.
+local clock_ticks = 0
+local function clock(): number
+	local ok, t = pcall(function(): number return os.clock() end)
+	if ok and type(t) == "number" then
+		return t
+	end
+	return clock_ticks / 30
+end
+
+-- The off key, pressed since the last tick. Not while a VISE menu has the keys.
+local function off_key_pressed(): boolean
+	if OFF_KEY == "" or vise.input == nil or vise.input.just_pressed == nil then
+		return false
+	end
+	if vise.input.external_menu_open ~= nil then
+		local ok_m, open = pcall(vise.input.external_menu_open)
+		if ok_m and open then
+			return false
+		end
+	end
+	local ok, pressed = pcall(vise.input.just_pressed, OFF_KEY)
+	return ok and pressed == true
+end
 
 -- Started in a game that was already running? Then wait for the next start.
 local armed = vise.storage.get("armed") == true
@@ -127,6 +183,7 @@ if armed then
 	local car: string? = nil -- the emergency vehicle you're driving
 	local stage = 0
 	local restoring = 0 -- ticks left for the lights to come back on (2nd tap)
+	local siren_at: number? = nil -- quick_off: when the 2nd tap's siren sounds, unless a tap comes first
 	local frames = 0
 	local emergency: { [string]: boolean } = {} -- emergency check per vehicle handle
 	local emergency_count = 0
@@ -264,6 +321,7 @@ if armed then
 	local function get_in(h: string)
 		car = h
 		restoring = 0
+		siren_at = nil
 		local on = lights_on(h)
 		if not LIGHTS_ONLY then
 			-- The game's own siren: undo a mute from an earlier load.
@@ -288,11 +346,13 @@ if armed then
 		stick_down = false
 		car = nil
 		restoring = 0
+		siren_at = nil
 		log("out of the emergency vehicle: " .. NAMES[stage])
 	end
 
 	vise.on_tick(function()
 		frames += 1
+		clock_ticks += 1
 		local now = driven_emergency_vehicle()
 		local h = car
 		if h ~= nil and now ~= h then
@@ -313,6 +373,18 @@ if armed then
 		if on == nil then
 			return
 		end
+		if off_key_pressed() then
+			if on or stage ~= 0 then
+				call("VEHICLE::_SET_VEHICLE_SPECIAL_LIGHTS", "h,b->", h, false)
+				if LIGHTS_ONLY then
+					mute(h, true) -- the next tap is lights only again
+				end
+				restoring = 0
+				siren_at = nil
+				set_stage(0, "off key")
+			end
+			return
+		end
 		if not LIGHTS_ONLY then
 			local s = if on then 2 else 0
 			if s ~= stage then
@@ -327,6 +399,7 @@ if armed then
 				restoring -= 1
 				if restoring == 0 then
 					mute(h, true)
+					siren_at = nil
 					set_stage(0, "the lights didn't come back on")
 				end
 			end
@@ -342,19 +415,33 @@ if armed then
 			if not on then
 				-- 2nd tap: the game switched the lights off. Sound first, then
 				-- the lights back on with it (the game's own scripts unmute
-				-- before they set a siren state).
-				mute(h, false)
+				-- before they set a siren state). With quick_off the lights come
+				-- back still muted, and the sound waits for a possible 3rd tap.
+				if QUICK_OFF > 0 then
+					siren_at = clock() + QUICK_OFF
+				else
+					mute(h, false)
+				end
 				call("VEHICLE::_SET_VEHICLE_SPECIAL_LIGHTS", "h,b->", h, true)
-				restoring = RESTORE_FRAMES
+				-- Back on already? Then a tap from the next tick on is a tap,
+				-- not the lights still coming back.
+				restoring = if lights_on(h) == true then 0 else RESTORE_FRAMES
 				set_stage(2, "tap 2")
 			elseif frames % AUDIO_CHECK_FRAMES == 0 and sound_on(h) then
 				mute(h, true)
 				log("lights only had its siren sound back: muted again")
 			end
 		elseif not on then
-			-- 3rd tap (or anything else that switched them off).
+			-- 3rd tap (or anything else that switched them off). A tap before
+			-- the siren sounded is a quick double tap: off, never a siren.
+			local quick = siren_at ~= nil
+			siren_at = nil
 			mute(h, true)
-			set_stage(0, "tap 3")
+			set_stage(0, if quick then "quick double tap, no siren" else "tap 3")
+		elseif siren_at ~= nil and clock() >= siren_at then
+			siren_at = nil
+			mute(h, false)
+			log("siren on")
 		end
 	end)
 
@@ -363,5 +450,7 @@ if armed then
 		then "tap the siren button for lights, again for the siren, again for off"
 		else "the siren button works as in the game"
 	local blip = if STICK_BLIP then "the stick up blips the siren" else "no siren blip from the stick"
-	log("loaded: in " .. which .. ", " .. taps .. "; " .. blip)
+	local off = if OFF_KEY ~= "" then "; " .. OFF_KEY .. " switches the lights off" else ""
+	local quick = if LIGHTS_ONLY and QUICK_OFF > 0 then "; from lights only, a quick double tap is off" else ""
+	log("loaded: in " .. which .. ", " .. taps .. "; " .. blip .. quick .. off)
 end

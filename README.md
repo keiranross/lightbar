@@ -75,6 +75,10 @@ siren.
 | 2nd | On | On |
 | 3rd | Off | Off |
 
+**Lights off without the siren:** from lights only, tap the siren button twice
+quickly (within 0.4 seconds). The lights go off and the siren never sounds.
+On a keyboard you can also press **O** to switch the lights off from any stage.
+
 - **Any emergency vehicle:** police cars and anything else the game counts as
   an emergency vehicle, such as ambulances and fire trucks, as long as you're
   driving it. You can limit it to police vehicles in the [settings](#settings).
@@ -89,6 +93,10 @@ siren.
 - **Controller or keyboard:** Lightbar never reads the button itself. The game
   reads it, as it always does, and Lightbar acts on what the lights do. The
   keyboard reaches the game through VISE's mouse-and-keyboard plugin.
+- **The siren waits a moment:** so a quick double tap can switch the lights
+  off, the siren sounds 0.4 seconds after the second tap rather than at once.
+  Set `quick_off` to `0` in the [settings](#settings) to have it sound at once
+  (and no double tap).
 - **Getting out:** with lights only, Lightbar leaves the lights as they are,
   still silent. With everything off, the car gets its normal siren back for whoever drives it
   next.
@@ -98,7 +106,7 @@ siren.
 ## Settings
 
 The settings are at the top of `lightbar.luau`. Open it in a text editor, set a
-value to `true` or `false` and save. VISE reloads the script at once, even
+value and save. VISE reloads the script at once, even
 while the game is running.
 
 ```lua
@@ -106,6 +114,8 @@ local SETTINGS = {
 	stick_blip = false,
 	lights_only = true,
 	police_only = false,
+	quick_off = 0.4,
+	off_key = "O",
 }
 ```
 
@@ -114,9 +124,10 @@ local SETTINGS = {
 | `stick_blip` | `false` | `false`: pushing the left stick up while you drive does nothing to the siren. `true`: the game's blip, as without Lightbar. |
 | `lights_only` | `true` | `true`: the three stages above. `false`: the siren button works as in the game, lights and siren together and then off. `stick_blip` still applies. |
 | `police_only` | `false` | `false`: every emergency vehicle. `true`: police vehicles only; ambulances, fire trucks and the rest keep the game's siren. |
+| `quick_off` | `0.4` | Seconds for the quick double tap: from lights only, two taps within this time switch the lights off with no siren. The siren waits this long after a tap before it sounds. `0`: no double tap, the siren sounds at once. Up to `3`. |
+| `off_key` | `"O"` | A keyboard key that switches the lights and siren off at once, from any stage. `""` for none. O isn't used by the game's default mouse-and-keyboard keys; pick another if yours use it. |
 
-A value that isn't `true` or `false` falls back to the default, and
-`vise.log` says so.
+A value of the wrong kind falls back to the default, and `vise.log` says so.
 
 ## With other scripts
 
@@ -136,6 +147,8 @@ lightbar: driving an emergency vehicle: off
 lightbar: stage 1, lights only (tap 1)
 lightbar: stage 2, lights and siren (tap 2)
 lightbar: stage 0, off (tap 3)
+lightbar: stage 0, off (quick double tap, no siren)
+lightbar: stage 0, off (off key)
 lightbar: out of the emergency vehicle: off
 ```
 
