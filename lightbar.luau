@@ -76,6 +76,12 @@ local SETTINGS = {
 	-- any stage. "" for none. O is free in viDuty and in vise-mnk's default
 	-- keys; pick another if your bindings use it.
 	off_key = "O",
+
+	-- Keep the light bar on the car. true: the emergency vehicle you drive
+	-- can't have pieces broken off it in a crash (the light bar, but also
+	-- bumpers and other loose pieces; the car still dents). false: the game's
+	-- own breaking.
+	keep_lightbar = true,
 }
 
 local LOG = "lightbar: "
@@ -138,6 +144,7 @@ local LIGHTS_ONLY = setting("lights_only", true)
 local POLICE_ONLY = setting("police_only", false)
 local QUICK_OFF = number_setting("quick_off", 0.4)
 local OFF_KEY = key_setting("off_key", "O")
+local KEEP_LIGHTBAR = setting("keep_lightbar", true)
 
 -- Seconds, for quick_off. os.clock if VISE has it, else counted ticks at 30 a second.
 local clock_ticks = 0
@@ -181,6 +188,9 @@ if armed then
 	local NAMES = { [0] = "off", [1] = "lights only", [2] = "lights and siren" }
 
 	local car: string? = nil -- the emergency vehicle you're driving
+	local kept: { [string]: boolean } = {} -- cars this script stopped from breaking (one log line each)
+	local KEEP_EVERY = 30 -- frames between two keep_lightbar_on calls
+	local keep_failed = false -- this VISE can't do it: don't ask again
 	local stage = 0
 	local restoring = 0 -- ticks left for the lights to come back on (2nd tap)
 	local siren_at: number? = nil -- quick_off: when the 2nd tap's siren sounds, unless a tap comes first
@@ -318,10 +328,28 @@ if armed then
 		stick_up = up
 	end
 
+	-- The light bar is a part fitted to the car, with breaking of its own. The
+	-- game's switches for that (SET_DISABLE_BREAKING and the rest) are for
+	-- objects only; VISE::_SET_ENTITY_CAN_BREAK sets them on a car and on every
+	-- part fitted to it. It stays set after you get out, so the bar doesn't
+	-- drop later. Called again as you drive: a part can be fitted later.
+	local function keep_lightbar_on(h: string)
+		if not KEEP_LIGHTBAR or keep_failed then
+			return
+		end
+		local ok, set = call("VISE::_SET_ENTITY_CAN_BREAK", "h,b->i32", h, false)
+		keep_failed = not ok
+		if ok and type(set) == "number" and set > 0 and not kept[h] then
+			kept[h] = true
+			log("light bar kept on: this car and its " .. (set - 1) .. " fitted parts can't break")
+		end
+	end
+
 	local function get_in(h: string)
 		car = h
 		restoring = 0
 		siren_at = nil
+		keep_lightbar_on(h)
 		local on = lights_on(h)
 		if not LIGHTS_ONLY then
 			-- The game's own siren: undo a mute from an earlier load.
@@ -368,6 +396,9 @@ if armed then
 		end
 		if h == nil then
 			return
+		end
+		if frames % KEEP_EVERY == 0 then
+			keep_lightbar_on(h)
 		end
 		local on = lights_on(h)
 		if on == nil then

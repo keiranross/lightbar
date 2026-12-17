@@ -116,6 +116,7 @@ local SETTINGS = {
 	police_only = false,
 	quick_off = 0.4,
 	off_key = "O",
+	keep_lightbar = true,
 }
 ```
 
@@ -126,6 +127,7 @@ local SETTINGS = {
 | `police_only` | `false` | `false`: every emergency vehicle. `true`: police vehicles only; ambulances, fire trucks and the rest keep the game's siren. |
 | `quick_off` | `0.4` | Seconds for the quick double tap: from lights only, two taps within this time switch the lights off with no siren. The siren waits this long after a tap before it sounds. `0`: no double tap, the siren sounds at once. Up to `3`. |
 | `off_key` | `"O"` | A keyboard key that switches the lights and siren off at once, from any stage. `""` for none. O isn't used by the game's default mouse-and-keyboard keys; pick another if yours use it. |
+| `keep_lightbar` | `true` | `true`: the emergency vehicle you drive can't have pieces broken off it in a crash, so the light bar stays on (bumpers and other loose pieces stay on too; the car still dents). `false`: the game's own breaking. Needs a VISE with `VISE::_SET_ENTITY_CAN_BREAK`, which no VISE release has yet; without it this setting does nothing. |
 
 A value of the wrong kind falls back to the default, and `vise.log` says so.
 
@@ -203,6 +205,12 @@ All of these are in VISE's native table for 1.0.2.1:
 | `PAD::GET_CONTROL_NORMAL` | Whether the left stick is pushed up or down |
 | `PAD::DISABLE_CONTROL_ACTION` | Keeping the stick's up/down away from the siren |
 | `PAD::_DEBOUNCE_CONTROL_ACTION` | Holding a push up away from the siren until you let go |
+
+And one that VISE adds, for `keep_lightbar`:
+
+| Native | What for |
+|---|---|
+| `VISE::_SET_ENTITY_CAN_BREAK` | Stopping the car and the parts fitted to it from breaking |
 
 </details>
 
