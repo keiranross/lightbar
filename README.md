@@ -127,7 +127,7 @@ local SETTINGS = {
 | `police_only` | `false` | `false`: every emergency vehicle. `true`: police vehicles only; ambulances, fire trucks and the rest keep the game's siren. |
 | `quick_off` | `0.4` | Seconds for the quick double tap: from lights only, two taps within this time switch the lights off with no siren. The siren waits this long after a tap before it sounds. `0`: no double tap, the siren sounds at once. Up to `3`. |
 | `off_key` | `"O"` | A keyboard key that switches the lights and siren off at once, from any stage. `""` for none. O isn't used by the game's default mouse-and-keyboard keys; pick another if yours use it. |
-| `keep_lightbar` | `true` | `true`: the emergency vehicle you drive can't have pieces broken off it in a crash, so the light bar stays on (bumpers and other loose pieces stay on too; the car still dents). `false`: the game's own breaking. Needs a VISE with `VISE::_SET_ENTITY_CAN_BREAK`, which no VISE release has yet; without it this setting does nothing. |
+| `keep_lightbar` | `true` | `true`: the emergency vehicle you drive can't have pieces broken off it in a crash, so the light bar stays on (bumpers and other loose pieces stay on too; the car still dents). `false`: the game's own breaking. Needs VISE **v0.9.0** or newer (`VISE::_SET_ENTITY_CAN_BREAK`); with an older VISE this setting does nothing. |
 
 A value of the wrong kind falls back to the default, and `vise.log` says so.
 
