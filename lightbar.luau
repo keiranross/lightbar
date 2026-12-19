@@ -152,6 +152,7 @@ local PARK_DRIVE = 2.5 -- m/s: faster than this with the engine on is driving of
 local PARK_FIXES = 5 -- times park mode puts the lights back on before it gives up
 local PARK_TAP_GAP = 0.6 -- s: lights going off this long after a horn press weren't a tap
 local PARK_ENGINE_GAP = 2.0 -- s: an engine that went off within this of standing still running = switched off
+local PARK_ENGINE_SETTLE = 1.0 -- s: the engine off this long with you still in the seat (getting out stops it too)
 local MPH = 2.23694 -- m/s to mph
 local DOUBLE_FLICK = 0.6 -- seconds between the starts of two flicks down
 local STICK_BACK = 0.15 -- a down-only read below this is the stick back at the centre
@@ -331,6 +332,9 @@ if armed then
 	local parked: Parked? = nil
 	local park_hold: string? = nil -- you ended park mode in this car: not again until it drives or starts
 	local stopped_running: number? = nil -- the last time the car stood still with its engine running
+	local engine_off_at: number? = nil -- when the engine went off (switched off, not died)
+	local flood_frames = 0 -- frames the floodlights were drawn since they went on
+	local flood_said = false -- the drawing line, once a load
 	local auto_quiet = false -- auto siren: the siren is quiet for the speed
 	local flood_car: string? = nil -- the car whose floodlights are on
 	local last_car: string? = nil -- the last emergency vehicle you drove
@@ -498,12 +502,13 @@ if armed then
 			return
 		end
 		flood_car = h
+		flood_frames = 0
 		log("floodlights on (" .. why .. ")")
 	end
 	local function flood_off(why: string)
 		if flood_car ~= nil then
 			flood_car = nil
-			log("floodlights off (" .. why .. ")")
+			log(string.format("floodlights off (%s), drawn %d frames", why, flood_frames))
 		end
 	end
 
@@ -544,6 +549,11 @@ if armed then
 		for _, l in FLOOD_LIGHTS do
 			local ok, x, y, z = call("ENTITY::GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS", "h,v3->v3", h, l[1], l[2], l[3])
 			if ok and type(x) == "number" and type(y) == "number" and type(z) == "number" then
+				if not flood_said then
+					flood_said = true
+					log(string.format("floodlights: %d white lights a frame, intensity %.1f, ranges %d-%d m, the first at %.1f, %.1f, %.1f",
+						#FLOOD_LIGHTS, FLOOD_INTENSITY * FLOOD_BRIGHTNESS, FLOOD_LIGHTS[3][4], FLOOD_LIGHTS[2][4], x, y, z))
+				end
 				local drawn = call("GRAPHICS::DRAW_LIGHT_WITH_RANGE", "v3,i32,i32,i32,f32,f32->", x, y, z,
 					FLOOD_COLOUR[1], FLOOD_COLOUR[2], FLOOD_COLOUR[3], l[4], FLOOD_INTENSITY * FLOOD_BRIGHTNESS * l[5])
 				if not drawn then
@@ -553,6 +563,7 @@ if armed then
 				end
 			end
 		end
+		flood_frames += 1
 	end
 
 	-- The floodlight key: the car you drive, else the one whose lights are on,
@@ -772,6 +783,8 @@ if armed then
 		flick_down = false
 		flick_first = nil
 		horn_since = nil
+		stopped_running = nil
+		engine_off_at = nil
 		car = nil
 		restoring = 0
 		siren_at = nil
@@ -837,17 +850,28 @@ if armed then
 				end
 			elseif on and stage ~= 0 and speed < PARK_STOPPED then
 				-- Only an engine switched off while the car stood still with it
-				-- running: not one that died in a crash or in water.
+				-- running: not one that died in a crash or in water. And only once
+				-- it has stayed off a second with you still in the seat: getting
+				-- out stops the engine too, and that's "you got out".
 				local t = clock()
 				if engine_running(h) then
 					stopped_running = t
-				elseif stopped_running ~= nil and t - (stopped_running :: number) <= PARK_ENGINE_GAP and not in_water(h) then
+					engine_off_at = nil
+				elseif engine_off_at == nil then
+					if stopped_running ~= nil and t - (stopped_running :: number) <= PARK_ENGINE_GAP then
+						engine_off_at = t
+					end
 					stopped_running = nil
-					enter_park(h, "engine off")
-					return true
+				elseif t - (engine_off_at :: number) >= PARK_ENGINE_SETTLE then
+					engine_off_at = nil
+					if not in_water(h) then
+						enter_park(h, "engine off")
+						return true
+					end
 				end
 			else
 				stopped_running = nil
+				engine_off_at = nil
 			end
 		elseif parked.car == h then
 			if speed > PARK_DRIVE and engine_running(h) then
