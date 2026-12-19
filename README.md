@@ -25,8 +25,7 @@ bring the siren in when you need it. It's a single Luau script for
 button, so it works the same on a controller and on the keyboard. It also stops
 the siren blip you get from pushing the left stick up, keeps the lights on with
 the siren off while you're parked, gives you an airhorn on the held horn button,
-can switch the siren with your speed, and adds white takedown and alley lights
-for stops at night.
+and can switch the siren with your speed.
 
 <table>
   <tr>
@@ -136,16 +135,6 @@ Off by default. Set `auto_siren` to `true` and, with the siren on, it goes
 quiet by itself when you slow down below `auto_siren_off_mph` (15 mph) and
 sounds again above `auto_siren_on_mph` (25 mph). The lights stay on.
 
-### Floodlights
-
-White lights for stops at night: takedown lights ahead of the car and alley
-lights to both sides. Switch them on and off with a quick **double flick of the
-left stick down** while you drive, or with **Y** on the keyboard, also on foot
-next to your car. They stay on when you get out, and go off when you walk more
-than 100 m away or drive another emergency vehicle. With your lights off, the
-two flicks also reach the game, which sounds two short horn notes; with your
-lights on they're silent. Set `floodlights` to `false` to turn them off.
-
 ## Settings
 
 The settings are at the top of `lightbar.luau`. Open it in a text editor, set a
@@ -165,9 +154,6 @@ local SETTINGS = {
 	auto_siren = false,
 	auto_siren_off_mph = 15,
 	auto_siren_on_mph = 25,
-	floodlights = true,
-	floodlight_key = "Y",
-	floodlight_brightness = 1.0,
 }
 ```
 
@@ -183,9 +169,6 @@ local SETTINGS = {
 | `auto_siren` | `false` | `true`: the siren goes quiet below `auto_siren_off_mph` and sounds again above `auto_siren_on_mph`; the lights stay on. |
 | `auto_siren_off_mph` | `15` | Speed in mph below which the auto siren goes quiet. |
 | `auto_siren_on_mph` | `25` | Speed in mph above which it sounds again. Must be more than `auto_siren_off_mph`. |
-| `floodlights` | `true` | `true`: a double flick of the left stick down (or `floodlight_key`) switches the takedown and alley lights on and off. `false`: no floodlights. |
-| `floodlight_key` | `"Y"` | The keyboard key for the floodlights. `""` for none. |
-| `floodlight_brightness` | `1.0` | How bright the floodlights are: `0.5` half, `2` twice as bright (`0.1` to `4`). |
 | `keep_lightbar` | `true` | `true`: the emergency vehicle you drive can't have pieces broken off it in a crash, so the light bar stays on (bumpers and other loose pieces stay on too; the car still dents). `false`: the game's own breaking. Needs VISE **v0.9.0** or newer (`VISE::_SET_ENTITY_CAN_BREAK`); with an older VISE this setting does nothing. |
 
 A value of the wrong kind falls back to the default, and `vise.log` says so.
@@ -216,7 +199,6 @@ lightbar: park mode off (driving off)
 lightbar: airhorn on (horn held, lights on)
 lightbar: airhorn off (horn let go)
 lightbar: auto siren: quiet at 11 mph (lights stay on)
-lightbar: floodlights on (double flick down)
 ```
 
 For the first few stick pushes after it loads, it also writes a line:
@@ -273,9 +255,6 @@ All of these are in VISE's native table for 1.0.2.1:
 | `PAD::SET_CONTROL_VALUE_NEXT_FRAME` | The airhorn: the stick down for the game's horn |
 | `VEHICLE::GET_IS_VEHICLE_ENGINE_RUNNING` | Park mode: whether the engine is off |
 | `ENTITY::GET_ENTITY_SPEED` | Park mode and the auto siren: how fast the car goes |
-| `ENTITY::GET_ENTITY_COORDS` | Floodlights: how far you are from the car |
-| `ENTITY::GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS` | Floodlights: where the lights go around the car |
-| `GRAPHICS::DRAW_LIGHT_WITH_RANGE` | Floodlights: the lights themselves, every frame |
 
 And one that VISE adds, for `keep_lightbar`:
 
