@@ -23,7 +23,10 @@ on together. Lightbar splits them into stages, so you can run with lights only a
 bring the siren in when you need it. It's a single Luau script for
 [VISE](https://github.com/letilav0/VISE), and it uses the game's own siren
 button, so it works the same on a controller and on the keyboard. It also stops
-the siren blip you get from pushing the left stick up.
+the siren blip you get from pushing the left stick up, keeps the lights on with
+the siren off while you're parked, gives you an airhorn on the held horn button,
+can switch the siren with your speed, and adds white takedown and alley lights
+for stops at night.
 
 <table>
   <tr>
@@ -84,8 +87,9 @@ On a keyboard you can also press **O** to switch the lights off from any stage.
   driving it. You can limit it to police vehicles in the [settings](#settings).
 - **No stick blip:** in the game, pushing the left stick up while you drive
   blips the siren. Lightbar stops that, so the siren only sounds when you
-  bring it in. Pushing the stick down still reaches the game. You
-  can have the blip back in the [settings](#settings).
+  bring it in. Pushing the stick down still reaches the game (in an emergency
+  vehicle that's its horn), except while your lights are on with the
+  [airhorn](#airhorn). You can have the blip back in the [settings](#settings).
 
 > [!NOTE]
 > Stopping the stick blip isn't perfect. Very rarely a quick push still gets a
@@ -103,6 +107,41 @@ On a keyboard you can also press **O** to switch the lights off from any stage.
 - **Already lit:** get into a car whose lights are already on and Lightbar
   picks up from the stage it's in.
 
+### Park mode
+
+Stop with your lights on and switch the engine off, or get out and leave the
+car standing, and the lights stay on while the siren goes quiet. Drive off and
+it's back as you left it, the siren too if it was on. Tap the siren button while
+parked and Lightbar does what the tap says. On foot, **O** switches the lights
+of your parked car off. Set `park_mode` to `false` to turn it off.
+
+### Airhorn
+
+In an emergency vehicle the siren button is the horn button: a tap is the
+siren, and the game keeps the horn itself on the left stick (push it down).
+With your lights on, **hold** the horn button (on the keyboard, your horn key)
+and Lightbar sounds that same horn, the game's own emergency-vehicle horn, for
+as long as you hold it. A quick tap still moves the siren stage on. While your
+lights are on the horn is on the button, so pushes of the stick down are held
+back then (they still reach the game with the lights off). Set `airhorn` to
+`false` to turn it off.
+
+### Auto siren
+
+Off by default. Set `auto_siren` to `true` and, with the siren on, it goes
+quiet by itself when you slow down below `auto_siren_off_mph` (15 mph) and
+sounds again above `auto_siren_on_mph` (25 mph). The lights stay on.
+
+### Floodlights
+
+White lights for stops at night: takedown lights ahead of the car and alley
+lights to both sides. Switch them on and off with a quick **double flick of the
+left stick down** while you drive, or with **Y** on the keyboard, also on foot
+next to your car. They stay on when you get out, and go off when you walk more
+than 100 m away or drive another emergency vehicle. With your lights off, the
+two flicks also reach the game, which sounds two short horn notes; with your
+lights on they're silent. Set `floodlights` to `false` to turn them off.
+
 ## Settings
 
 The settings are at the top of `lightbar.luau`. Open it in a text editor, set a
@@ -117,6 +156,14 @@ local SETTINGS = {
 	quick_off = 0.4,
 	off_key = "O",
 	keep_lightbar = true,
+	park_mode = true,
+	airhorn = true,
+	auto_siren = false,
+	auto_siren_off_mph = 15,
+	auto_siren_on_mph = 25,
+	floodlights = true,
+	floodlight_key = "Y",
+	floodlight_brightness = 1.0,
 }
 ```
 
@@ -127,6 +174,14 @@ local SETTINGS = {
 | `police_only` | `false` | `false`: every emergency vehicle. `true`: police vehicles only; ambulances, fire trucks and the rest keep the game's siren. |
 | `quick_off` | `0.4` | Seconds for the quick double tap: from lights only, two taps within this time switch the lights off with no siren. The siren waits this long after a tap before it sounds. `0`: no double tap, the siren sounds at once. Up to `3`. |
 | `off_key` | `"O"` | A keyboard key that switches the lights and siren off at once, from any stage. `""` for none. O isn't used by the game's default mouse-and-keyboard keys; pick another if yours use it. |
+| `park_mode` | `true` | `true`: stopped with the lights on and the engine off, or left standing when you get out, the lights stay on and the siren goes quiet until you drive off. `false`: no park mode. |
+| `airhorn` | `true` | `true`: with the lights on, holding the horn button sounds the game's emergency-vehicle horn. `false`: holding the button does what the game does. |
+| `auto_siren` | `false` | `true`: the siren goes quiet below `auto_siren_off_mph` and sounds again above `auto_siren_on_mph`; the lights stay on. |
+| `auto_siren_off_mph` | `15` | Speed in mph below which the auto siren goes quiet. |
+| `auto_siren_on_mph` | `25` | Speed in mph above which it sounds again. Must be more than `auto_siren_off_mph`. |
+| `floodlights` | `true` | `true`: a double flick of the left stick down (or `floodlight_key`) switches the takedown and alley lights on and off. `false`: no floodlights. |
+| `floodlight_key` | `"Y"` | The keyboard key for the floodlights. `""` for none. |
+| `floodlight_brightness` | `1.0` | How bright the floodlights are: `0.5` half, `2` twice as bright (`0.1` to `4`). |
 | `keep_lightbar` | `true` | `true`: the emergency vehicle you drive can't have pieces broken off it in a crash, so the light bar stays on (bumpers and other loose pieces stay on too; the car still dents). `false`: the game's own breaking. Needs VISE **v0.9.0** or newer (`VISE::_SET_ENTITY_CAN_BREAK`); with an older VISE this setting does nothing. |
 
 A value of the wrong kind falls back to the default, and `vise.log` says so.
@@ -152,6 +207,12 @@ lightbar: stage 0, off (tap 3)
 lightbar: stage 0, off (quick double tap, no siren)
 lightbar: stage 0, off (off key)
 lightbar: out of the emergency vehicle: off
+lightbar: park mode: lights stay on, siren off (you got out)
+lightbar: park mode off (driving off)
+lightbar: airhorn on (horn held, lights on)
+lightbar: airhorn off (horn let go)
+lightbar: auto siren: quiet at 11 mph (lights stay on)
+lightbar: floodlights on (double flick down)
 ```
 
 For the first few stick pushes after it loads, it also writes a line:
@@ -205,6 +266,12 @@ All of these are in VISE's native table for 1.0.2.1:
 | `PAD::GET_CONTROL_NORMAL` | Whether the left stick is pushed up or down |
 | `PAD::DISABLE_CONTROL_ACTION` | Keeping the stick's up/down away from the siren |
 | `PAD::_DEBOUNCE_CONTROL_ACTION` | Holding a push up away from the siren until you let go |
+| `PAD::SET_CONTROL_VALUE_NEXT_FRAME` | The airhorn: the stick down for the game's horn |
+| `VEHICLE::GET_IS_VEHICLE_ENGINE_RUNNING` | Park mode: whether the engine is off |
+| `ENTITY::GET_ENTITY_SPEED` | Park mode and the auto siren: how fast the car goes |
+| `ENTITY::GET_ENTITY_COORDS` | Floodlights: how far you are from the car |
+| `ENTITY::GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS` | Floodlights: where the lights go around the car |
+| `GRAPHICS::DRAW_LIGHT_WITH_RANGE` | Floodlights: the lights themselves, every frame |
 
 And one that VISE adds, for `keep_lightbar`:
 

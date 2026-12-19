@@ -8,6 +8,9 @@
 -- It works with any controller or with the keyboard, because it never reads
 -- the button itself: the game's own toggle does that (the keyboard reaches it
 -- through vise-mnk's virtual pad).
+-- Also: park mode (lights stay on, siren off while parked), an airhorn on the
+-- held horn button while the lights are on, an optional auto siren that
+-- follows your speed, and white floodlights (takedown and alley lights).
 --
 -- How (game version 1.0.2.1, traced in the game's code): a tap runs the
 -- game's toggle, which sets the siren state 0 <-> 1 (lights component +0x60
@@ -26,6 +29,17 @@
 -- off lasts until this script's next tick, and VISE ticks scripts in file-name
 -- order: scripts named after this one never see it, so keep the name early.
 --
+-- The siren button is the horn button. In an emergency vehicle the game's
+-- player code (0x03822150) runs the horn input through a tap detector: a press
+-- shorter than 0.3 s is a tap (the siren toggle); held longer, the game holds
+-- the lights on (state 1) and plays no horn. The horn of an emergency vehicle
+-- is on the left stick instead: pushed down past 0.65 the game sets audio flag
+-- 0x1E and starts the player horn (0x03822800), every frame the stick stays
+-- down. The airhorn here gives that horn to the held horn button while your
+-- lights are on: each tick it holds, the script tells the game the stick is
+-- down for the next frame (PAD::SET_CONTROL_VALUE_NEXT_FRAME), so the game
+-- plays its own emergency-vehicle horn for as long as you hold.
+--
 -- The siren blip: pushing the left stick up while you drive sets a sound flag
 -- of its own on the car (audio flag 0x1D, while the game reads
 -- INPUT_VEH_MOVE_UD below -0.65). With stick_blip off this script switches
@@ -36,7 +50,9 @@
 -- live) miss game frames. Live 2026-12-10 that let the game see every other
 -- frame of a push and the blip kept restarting. A tick where the stick's
 -- separate down-only action reads a push down skips the switch-off, so the
--- game still gets pushes down.
+-- game still gets pushes down (its horn), except while the lights are on with
+-- the airhorn: then the horn is on the horn button, and pushes down are held
+-- back too, so a double flick down (the floodlights) makes no sound.
 -- Every-tick switch-off still let the odd blip through live (a game frame
 -- with no VISE tick). So while the up-only half reads a push, each tick also
 -- calls PAD::_DEBOUNCE_CONTROL_ACTION on the stick action: the game marks the
@@ -74,7 +90,8 @@ local SETTINGS = {
 
 	-- A keyboard key that switches the lights (and siren) off at once, from
 	-- any stage. "" for none. O is free in viDuty and in vise-mnk's default
-	-- keys; pick another if your bindings use it.
+	-- keys; pick another if your bindings use it. On foot it switches off the
+	-- lights of a car you left parked (park mode).
 	off_key = "O",
 
 	-- Keep the light bar on the car. true: the emergency vehicle you drive
@@ -82,6 +99,34 @@ local SETTINGS = {
 	-- bumpers and other loose pieces; the car still dents). false: the game's
 	-- own breaking.
 	keep_lightbar = true,
+
+	-- Park mode, for scenes. true: when you stop with your lights on and
+	-- switch the engine off, or get out and leave the car standing, the
+	-- lights stay on and the siren goes quiet. Drive off and it comes back
+	-- as you left it (the siren too, if it was on). false: no park mode.
+	park_mode = true,
+
+	-- The airhorn. true: while your lights are on, hold the horn button (the
+	-- siren button) and the car sounds the game's own emergency-vehicle horn
+	-- for as long as you hold it. A short tap still moves the siren stage on,
+	-- as always. false: holding the button does what the game does.
+	airhorn = true,
+
+	-- Auto siren. true: with the siren on, it goes quiet by itself when you
+	-- slow down below auto_siren_off_mph and sounds again above
+	-- auto_siren_on_mph; the lights stay on. false: the siren stays as you set it.
+	auto_siren = false,
+	auto_siren_off_mph = 15,
+	auto_siren_on_mph = 25,
+
+	-- Floodlights: white takedown lights ahead of the car and alley lights to
+	-- its sides, for stops at night. Switch them on and off with a quick double
+	-- flick of the left stick down while you drive, or with floodlight_key
+	-- (also on foot, near your car). They stay on when you get out.
+	floodlights = true,
+	floodlight_key = "Y",
+	-- How bright: 1 is normal, 0.5 half, 2 twice as bright (0.1 to 4).
+	floodlight_brightness = 1.0,
 }
 
 local LOG = "lightbar: "
@@ -94,25 +139,50 @@ local PLAYER_CONTROL = 0
 local INPUT_VEH_MOVE_UD = 0x8A81C00C -- left stick up/down in a vehicle: the siren reads this one
 local INPUT_VEH_MOVE_UP_ONLY = 0xDEBD7EF6 -- the stick's up half alone
 local INPUT_VEH_MOVE_DOWN_ONLY = 0x16D73E1D -- the stick's down half alone
+local INPUT_VEH_HORN = 0x63A0D258 -- the horn: in emergency vehicles also the siren button
 local STICK_PUSHED = 0.3 -- a half-axis read past this is a push
 local STICK_LEAVING = 0.1 -- an up-only read past this is debounced (the game blips at 0.65)
 local STICK_LINES = 3 -- log lines about the stick per load (the first pushes only)
+local HORN_HELD = 0.5 -- a horn read past this is a press
+local AIRHORN_AFTER = 0.35 -- seconds held before the airhorn: the game's tap ends at 0.3
+local AIRHORN_STICK = 1.0 -- the stick value the airhorn sends (down: the game's horn at 0.65)
+local AIRHORN_LINES = 20 -- airhorn on/off log lines per load
+local PARK_STOPPED = 1.0 -- m/s: slower than this is standing still
+local PARK_DRIVE = 2.5 -- m/s: faster than this with the engine on is driving off
+local PARK_FIXES = 5 -- times park mode puts the lights back on before it gives up
+local PARK_TAP_GAP = 0.6 -- s: lights going off this long after a horn press weren't a tap
+local MPH = 2.23694 -- m/s to mph
+local DOUBLE_FLICK = 0.6 -- seconds between the starts of two flicks down
+local STICK_BACK = 0.15 -- a down-only read below this is the stick back at the centre
+local FLOOD_RANGE_OFF = 100 -- metres: walk further from the car and the floodlights go off
+local FLOOD_NEAR = 30 -- metres: the floodlight key on foot reaches a car this close
+local FLOOD_COLOUR = { 255, 250, 235 } -- a slightly warm white
+local FLOOD_INTENSITY = 8.0
+-- x right, y forward, z up from the car's centre; range in metres; share of the intensity.
+local FLOOD_LIGHTS = {
+	{ 0.0, 5.5, 1.0, 9.0, 1.0 }, -- takedown: in front of the bonnet
+	{ 0.0, 11.0, 1.4, 11.0, 1.0 }, -- takedown: further down the road
+	{ -3.2, 0.4, 1.2, 7.0, 0.8 }, -- alley light, left
+	{ 3.2, 0.4, 1.2, 7.0, 0.8 }, -- alley light, right
+}
+
+type Parked = { car: string, resume: number, fixes: number } -- a car left in park mode
 
 local function log(m: string)
 	vise.log(LOG .. m)
 end
 
 local warned: { [string]: boolean } = {}
-local function call(name: string, sig: string, ...: any): (boolean, any)
-	local ok, a = pcall(vise.native.call, name, sig, ...)
-	if not ok then
+local function call(name: string, sig: string, ...: any): (boolean, any, any, any)
+	local r = table.pack(pcall(vise.native.call, name, sig, ...))
+	if not r[1] then
 		if not warned[name] then
 			warned[name] = true
-			log(name .. " failed: " .. tostring(a))
+			log(name .. " failed: " .. tostring(r[2]))
 		end
-		return false, nil
+		return false, nil, nil, nil
 	end
-	return true, a
+	return true, r[2], r[3], r[4]
 end
 
 local function setting(name: string, default: boolean): boolean
@@ -123,12 +193,12 @@ local function setting(name: string, default: boolean): boolean
 	log("setting " .. name .. " should be true or false: using " .. tostring(default))
 	return default
 end
-local function number_setting(name: string, default: number): number
+local function number_setting(name: string, default: number, low: number, high: number, what: string): number
 	local v = (SETTINGS :: any)[name]
-	if type(v) == "number" and v >= 0 and v <= 3 then
+	if type(v) == "number" and v >= low and v <= high then
 		return v
 	end
-	log("setting " .. name .. " should be a number of seconds from 0 to 3: using " .. tostring(default))
+	log("setting " .. name .. " should be " .. what .. " from " .. low .. " to " .. high .. ": using " .. tostring(default))
 	return default
 end
 local function key_setting(name: string, default: string): string
@@ -142,9 +212,21 @@ end
 local STICK_BLIP = setting("stick_blip", false)
 local LIGHTS_ONLY = setting("lights_only", true)
 local POLICE_ONLY = setting("police_only", false)
-local QUICK_OFF = number_setting("quick_off", 0.4)
+local QUICK_OFF = number_setting("quick_off", 0.4, 0, 3, "a number of seconds")
 local OFF_KEY = key_setting("off_key", "O")
 local KEEP_LIGHTBAR = setting("keep_lightbar", true)
+local PARK_MODE = setting("park_mode", true)
+local AIRHORN = setting("airhorn", true)
+local AUTO_SIREN = setting("auto_siren", false)
+local AUTO_OFF_MPH = number_setting("auto_siren_off_mph", 15, 0, 200, "a speed in mph")
+local AUTO_ON_MPH = number_setting("auto_siren_on_mph", 25, 0, 200, "a speed in mph")
+if AUTO_ON_MPH <= AUTO_OFF_MPH then
+	log("setting auto_siren_on_mph should be more than auto_siren_off_mph: using " .. (AUTO_OFF_MPH + 10))
+	AUTO_ON_MPH = AUTO_OFF_MPH + 10
+end
+local FLOODLIGHTS = setting("floodlights", true)
+local FLOOD_KEY = key_setting("floodlight_key", "Y")
+local FLOOD_BRIGHTNESS = number_setting("floodlight_brightness", 1.0, 0.1, 4, "a number")
 
 -- Seconds, for quick_off. os.clock if VISE has it, else counted ticks at 30 a second.
 local clock_ticks = 0
@@ -156,9 +238,9 @@ local function clock(): number
 	return clock_ticks / 30
 end
 
--- The off key, pressed since the last tick. Not while a VISE menu has the keys.
-local function off_key_pressed(): boolean
-	if OFF_KEY == "" or vise.input == nil or vise.input.just_pressed == nil then
+-- A key pressed since the last tick. Not while a VISE menu has the keys.
+local function key_pressed(key: string): boolean
+	if key == "" or vise.input == nil or vise.input.just_pressed == nil then
 		return false
 	end
 	if vise.input.external_menu_open ~= nil then
@@ -167,7 +249,7 @@ local function off_key_pressed(): boolean
 			return false
 		end
 	end
-	local ok, pressed = pcall(vise.input.just_pressed, OFF_KEY)
+	local ok, pressed = pcall(vise.input.just_pressed, key)
 	return ok and pressed == true
 end
 
@@ -188,6 +270,7 @@ if armed then
 	local NAMES = { [0] = "off", [1] = "lights only", [2] = "lights and siren" }
 
 	local car: string? = nil -- the emergency vehicle you're driving
+	local me: string? = nil -- your character, this tick
 	local kept: { [string]: boolean } = {} -- cars this script stopped from breaking (one log line each)
 	local KEEP_EVERY = 30 -- frames between two keep_lightbar_on calls
 	local keep_failed = false -- this VISE can't do it: don't ask again
@@ -230,6 +313,28 @@ if armed then
 	local stick_up = false -- for the log lines: a push in progress
 	local stick_down = false
 
+	-- The horn button and the airhorn.
+	local horn_since: number? = nil -- when the current press began
+	local horn_lit = false -- the lights were on when it began
+	local horn_seen: number? = nil -- the last tick the horn read as pressed
+	local horn_works = false -- the horn read has shown a press since the load
+	local airhorn_on = false
+	local airhorn_ticks = 0 -- ticks of the current airhorn
+	local airhorn_misses = 0 -- read-backs of the stick that didn't show the airhorn
+	local airhorn_broken = false -- the game didn't take it: off until the next load
+	local airhorn_lines = 0
+	local airhorn_quiet_until = 0 -- no flick counting until then (the airhorn's own stick)
+
+	-- Park mode, auto siren, floodlights.
+	local parked: Parked? = nil
+	local park_hold: string? = nil -- you ended park mode in this car: not again until it drives or starts
+	local auto_quiet = false -- auto siren: the siren is quiet for the speed
+	local flood_car: string? = nil -- the car whose floodlights are on
+	local last_car: string? = nil -- the last emergency vehicle you drove
+	local flood_failed = false
+	local flick_first: number? = nil -- when the first flick of a double flick began
+	local flick_down = false -- a flick down in progress
+
 	local function is_emergency_vehicle(h: string): boolean
 		local known = emergency[h]
 		if known ~= nil then
@@ -253,18 +358,20 @@ if armed then
 		return yes
 	end
 
-	-- The emergency vehicle you're driving, or nil.
+	-- The emergency vehicle you're driving, or nil. Sets `me`.
 	local function driven_emergency_vehicle(): string?
-		local ok, me = call("PLAYER::PLAYER_PED_ID", "->h")
-		if not ok or not vise.native.handle_valid(me) then
+		local ok, p = call("PLAYER::PLAYER_PED_ID", "->h")
+		if not ok or not vise.native.handle_valid(p) then
+			me = nil
 			return nil
 		end
-		local ok_v, v = call("PED::GET_VEHICLE_PED_IS_USING", "h,b->h", me, false)
+		me = p
+		local ok_v, v = call("PED::GET_VEHICLE_PED_IS_USING", "h,b->h", p, false)
 		if not ok_v or not vise.native.handle_valid(v) then
 			return nil
 		end
 		local ok_d, driver = call("VEHICLE::GET_PED_IN_VEHICLE_SEAT", "h,i32->h", v, DRIVER_SEAT)
-		if not ok_d or driver ~= me then
+		if not ok_d or driver ~= p then
 			return nil
 		end
 		return if is_emergency_vehicle(v) then v else nil
@@ -287,6 +394,20 @@ if armed then
 		call("VEHICLE::SET_VEHICLE_HAS_MUTED_SIRENS", "h,b->", h, muted)
 	end
 
+	local function special_lights(h: string, on: boolean)
+		call("VEHICLE::_SET_VEHICLE_SPECIAL_LIGHTS", "h,b->", h, on)
+	end
+
+	local function speed_of(h: string): number
+		local ok, s = call("ENTITY::GET_ENTITY_SPEED", "h->f32", h)
+		return if ok and type(s) == "number" then s else 0
+	end
+
+	local function engine_running(h: string): boolean
+		local ok, on = call("VEHICLE::GET_IS_VEHICLE_ENGINE_RUNNING", "h->b", h)
+		return not ok or on == true -- unknown: count it as running (no park mode)
+	end
+
 	local function set_stage(n: number, why: string)
 		stage = n
 		log("stage " .. n .. ", " .. NAMES[n] .. " (" .. why .. ")")
@@ -299,33 +420,273 @@ if armed then
 		end
 	end
 
-	-- Each tick in the vehicle with stick_blip off: the stick's up/down is
+	local function airhorn_line(m: string)
+		if airhorn_lines < AIRHORN_LINES then
+			airhorn_lines += 1
+			log(m)
+		end
+	end
+
+	local function stop_airhorn(why: string)
+		if airhorn_on then
+			airhorn_on = false
+			airhorn_quiet_until = clock() + 0.3
+			airhorn_line("airhorn off (" .. why .. ")")
+		end
+	end
+
+	-- Park mode: the lights stay on, the siren goes quiet, until you drive off.
+	local function enter_park(h: string, why: string)
+		parked = { car = h, resume = stage, fixes = 0 }
+		siren_at = nil
+		auto_quiet = false
+		restoring = 0
+		mute(h, true)
+		if LIGHTS_ONLY and stage == 2 then
+			stage = 1
+		end
+		log("park mode: lights stay on, siren off (" .. why .. ")")
+	end
+
+	local function leave_park(h: string, why: string)
+		local p = parked
+		parked = nil
+		if p == nil then
+			return
+		end
+		if p.resume == 2 then
+			mute(h, false)
+			if LIGHTS_ONLY then
+				set_stage(2, why)
+			end
+		end
+		log("park mode off (" .. why .. ")")
+	end
+
+	-- Any switch to off: nothing left to resume, no auto quiet, no airhorn.
+	local function now_off(h: string)
+		if parked ~= nil and parked.car == h then
+			parked = nil
+			log("park mode off (lights off)")
+		end
+		if auto_quiet and not LIGHTS_ONLY then
+			mute(h, false)
+		end
+		auto_quiet = false
+		stop_airhorn("lights off")
+	end
+
+	-- Floodlights.
+	local function flood_on(h: string, why: string)
+		if flood_failed then
+			return
+		end
+		flood_car = h
+		log("floodlights on (" .. why .. ")")
+	end
+	local function flood_off(why: string)
+		if flood_car ~= nil then
+			flood_car = nil
+			log("floodlights off (" .. why .. ")")
+		end
+	end
+
+	local function distance_to(h: string): number?
+		if me == nil then
+			return nil
+		end
+		local ok_a, ax, ay, az = call("ENTITY::GET_ENTITY_COORDS", "h,b->v3", me, false)
+		local ok_b, bx, by, bz = call("ENTITY::GET_ENTITY_COORDS", "h,b->v3", h, false)
+		if not (ok_a and ok_b and type(ax) == "number" and type(ay) == "number" and type(az) == "number"
+			and type(bx) == "number" and type(by) == "number" and type(bz) == "number") then
+			return nil
+		end
+		return math.sqrt((ax - bx) ^ 2 + (ay - by) ^ 2 + (az - bz) ^ 2)
+	end
+
+	-- Each tick: draw the floodlights of flood_car, or switch them off.
+	local function flood_tick(now: string?)
+		local h = flood_car
+		if h == nil then
+			return
+		end
+		if not vise.native.handle_valid(h) then
+			flood_off("the car is gone")
+			return
+		end
+		if now ~= nil and now ~= h then
+			flood_off("you're driving another emergency vehicle")
+			return
+		end
+		if now == nil and frames % 30 == 0 then
+			local d = distance_to(h)
+			if d ~= nil and d > FLOOD_RANGE_OFF then
+				flood_off(string.format("you're %d m from the car", math.floor(d)))
+				return
+			end
+		end
+		for _, l in FLOOD_LIGHTS do
+			local ok, x, y, z = call("ENTITY::GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS", "h,v3->v3", h, l[1], l[2], l[3])
+			if ok and type(x) == "number" and type(y) == "number" and type(z) == "number" then
+				local drawn = call("GRAPHICS::DRAW_LIGHT_WITH_RANGE", "v3,i32,i32,i32,f32,f32->", x, y, z,
+					FLOOD_COLOUR[1], FLOOD_COLOUR[2], FLOOD_COLOUR[3], l[4], FLOOD_INTENSITY * FLOOD_BRIGHTNESS * l[5])
+				if not drawn then
+					flood_failed = true
+					flood_off("this game can't draw them")
+					return
+				end
+			end
+		end
+	end
+
+	-- The floodlight key: the car you drive, else the one whose lights are on,
+	-- else the last emergency vehicle you drove if you stand near it.
+	local function flood_key(now: string?)
+		if not FLOODLIGHTS or not key_pressed(FLOOD_KEY) then
+			return
+		end
+		if flood_car ~= nil and (now == nil or now == flood_car) then
+			flood_off(FLOOD_KEY .. " key")
+		elseif now ~= nil then
+			flood_on(now, FLOOD_KEY .. " key")
+		elseif last_car ~= nil and vise.native.handle_valid(last_car) then
+			local d = distance_to(last_car)
+			if d ~= nil and d <= FLOOD_NEAR then
+				flood_on(last_car, FLOOD_KEY .. " key, on foot")
+			else
+				log("floodlights: stand near your emergency vehicle (within " .. FLOOD_NEAR .. " m)")
+			end
+		end
+	end
+
+	-- A quick double flick of the stick down toggles the floodlights.
+	local function count_flick(h: string, down: number)
+		if not FLOODLIGHTS or airhorn_on or clock() < airhorn_quiet_until then
+			flick_down = false
+			return
+		end
+		local t = clock()
+		if not flick_down and down > STICK_PUSHED then
+			flick_down = true
+			if flick_first ~= nil and t - flick_first <= DOUBLE_FLICK then
+				flick_first = nil
+				if flood_car == h then
+					flood_off("double flick down")
+				else
+					flood_on(h, "double flick down")
+				end
+			else
+				flick_first = t
+			end
+		elseif flick_down and down < STICK_BACK then
+			flick_down = false
+		end
+	end
+
+	local function read_half(action: number): number
+		local ok, v = call("PAD::GET_CONTROL_NORMAL", "i32,u32->f32", PLAYER_CONTROL, action)
+		return if ok and type(v) == "number" then v else 0
+	end
+
+	-- Each tick in the vehicle. With stick_blip off the stick's up/down is
 	-- switched off, so the game reads it as centred, unless the down-only half
-	-- reads a push down (left to the game). If that half is switched off along
-	-- with it, it reads 0 and pushes down are held back too.
-	local function hold_stick()
-		local ok_d, down_read = call("PAD::GET_CONTROL_NORMAL", "i32,u32->f32", PLAYER_CONTROL, INPUT_VEH_MOVE_DOWN_ONLY)
+	-- reads a push down (left to the game: its horn) and the airhorn doesn't
+	-- have the horn. While the airhorn sounds, the script sends the stick down
+	-- instead and holds nothing back.
+	local function handle_stick(h: string, lit: boolean)
+		if airhorn_on then
+			airhorn_ticks += 1
+			-- From the 3rd tick on (an earlier switch-off can still be in the
+			-- frame), the stick should read what the airhorn sent.
+			if airhorn_ticks >= 3 and airhorn_ticks <= 5 then
+				local ok, v = call("PAD::GET_CONTROL_NORMAL", "i32,u32->f32", PLAYER_CONTROL, INPUT_VEH_MOVE_UD)
+				if ok and type(v) == "number" and v > 0.5 then
+					if airhorn_ticks == 3 then
+						airhorn_line(string.format("airhorn: the game reads the stick at %.2f (its horn)", v))
+					end
+				else
+					airhorn_misses += 1
+					if airhorn_misses >= 3 then
+						airhorn_broken = true
+						stop_airhorn("not working")
+						log(string.format("airhorn: the game didn't take the horn (stick read %s): airhorn off until the next load",
+							tostring(v)))
+					end
+				end
+			end
+			if airhorn_on then
+				call("PAD::SET_CONTROL_VALUE_NEXT_FRAME", "i32,u32,f32->b", PLAYER_CONTROL, INPUT_VEH_MOVE_UD, AIRHORN_STICK)
+				stick_up = false
+				stick_down = false
+				return
+			end
+		end
+		if STICK_BLIP and not FLOODLIGHTS then
+			return
+		end
+		local down_read = read_half(INPUT_VEH_MOVE_DOWN_ONLY)
+		count_flick(h, down_read)
+		if STICK_BLIP then
+			return
+		end
+		-- With the lights on and the airhorn, the horn is on the horn button:
+		-- pushes down are held back too (no horn on a double flick).
+		local hold_down = AIRHORN and not airhorn_broken and lit
 		-- Positive only: a read that went negative for a push up must not let it through.
-		local down = ok_d and type(down_read) == "number" and down_read > STICK_PUSHED
-		if not down then
+		local down = down_read > STICK_PUSHED
+		if not down or hold_down then
 			call("PAD::DISABLE_CONTROL_ACTION", "i32,u32,b->", PLAYER_CONTROL, INPUT_VEH_MOVE_UD, false)
 		end
 		if down and not stick_down then
-			stick_line(string.format("stick down (down-only read %.2f): let through to the game", down_read))
+			if hold_down then
+				stick_line(string.format("stick down (down-only read %.2f): held back, lights on (horn on the horn button)", down_read))
+			else
+				stick_line(string.format("stick down (down-only read %.2f): let through to the game", down_read))
+			end
 		end
 		stick_down = down
 		-- The up half: debounced as soon as it leaves the centre, so the game
-		-- holds it at 0 until the stick is let go, ticks or no ticks.
-		local ok_u, up_read = call("PAD::GET_CONTROL_NORMAL", "i32,u32->f32", PLAYER_CONTROL, INPUT_VEH_MOVE_UP_ONLY)
-		local leaving = ok_u and type(up_read) == "number" and up_read > STICK_LEAVING
+		-- holds it at 0 until the stick is let go, ticks or no ticks. A held-back
+		-- push down the same way.
+		local up_read = read_half(INPUT_VEH_MOVE_UP_ONLY)
+		local leaving = up_read > STICK_LEAVING or (hold_down and down_read > STICK_LEAVING)
 		if leaving then
 			call("PAD::_DEBOUNCE_CONTROL_ACTION", "i32,u32->", PLAYER_CONTROL, INPUT_VEH_MOVE_UD)
 		end
-		local up = leaving and up_read > STICK_PUSHED
+		local up = up_read > STICK_PUSHED
 		if up and not stick_up then
 			stick_line(string.format("stick up (up-only read %.2f): held back from the siren", up_read))
 		end
 		stick_up = up
+	end
+
+	-- Each tick in the vehicle: the horn button, for the airhorn (and for park
+	-- mode, to tell a tap from the game switching the lights off).
+	local function read_horn(lit: boolean)
+		if not AIRHORN and not PARK_MODE then
+			return
+		end
+		local ok, v = call("PAD::GET_CONTROL_NORMAL", "i32,u32->f32", PLAYER_CONTROL, INPUT_VEH_HORN)
+		local held = ok and type(v) == "number" and v > HORN_HELD
+		local t = clock()
+		if held then
+			horn_seen = t
+			horn_works = true
+			if horn_since == nil then
+				horn_since = t
+				horn_lit = lit
+			end
+			if AIRHORN and not airhorn_on and not airhorn_broken and horn_lit and lit
+				and t - (horn_since :: number) >= AIRHORN_AFTER then
+				airhorn_on = true
+				airhorn_ticks = 0
+				airhorn_misses = 0
+				airhorn_line("airhorn on (horn held, lights on)")
+			end
+		else
+			horn_since = nil
+			stop_airhorn("horn let go")
+		end
 	end
 
 	-- The light bar is a part fitted to the car, with breaking of its own. The
@@ -347,13 +708,24 @@ if armed then
 
 	local function get_in(h: string)
 		car = h
+		last_car = h
 		restoring = 0
 		siren_at = nil
+		auto_quiet = false
+		horn_since = nil
 		keep_lightbar_on(h)
 		local on = lights_on(h)
+		if parked ~= nil and parked.car ~= h then
+			parked = nil -- a different car: that one's park mode is over
+		end
+		if park_hold ~= h then
+			park_hold = nil
+		end
 		if not LIGHTS_ONLY then
-			-- The game's own siren: undo a mute from an earlier load.
-			mute(h, false)
+			-- The game's own siren: undo a mute from an earlier load (not while parked).
+			if parked == nil then
+				mute(h, false)
+			end
 			stage = if on == true then 2 else 0
 		elseif on == true then
 			stage = if sound_on(h) then 2 else 1
@@ -361,40 +733,119 @@ if armed then
 			stage = 0
 			mute(h, true) -- the next tap is lights only
 		end
-		log("driving an emergency vehicle: " .. NAMES[stage])
+		local p = if parked ~= nil then " (parked: drive off for " .. NAMES[parked.resume] .. ")" else ""
+		log("driving an emergency vehicle: " .. NAMES[stage] .. p)
 	end
 
 	local function get_out(h: string)
+		stop_airhorn("out of the vehicle")
+		local valid = vise.native.handle_valid(h)
+		-- Got out and left it standing with the lights on: park mode.
+		if PARK_MODE and valid and stage ~= 0 and parked == nil and park_hold ~= h and speed_of(h) < PARK_STOPPED then
+			enter_park(h, "you got out")
+		end
 		-- Lights off: the car gets its siren back for whoever drives it next.
 		-- Lights only stays muted, as you left it.
-		if LIGHTS_ONLY and vise.native.handle_valid(h) and stage == 0 then
+		if LIGHTS_ONLY and valid and stage == 0 then
 			mute(h, false)
 		end
 		stick_up = false
 		stick_down = false
+		flick_down = false
+		flick_first = nil
+		horn_since = nil
 		car = nil
 		restoring = 0
 		siren_at = nil
+		auto_quiet = false
 		log("out of the emergency vehicle: " .. NAMES[stage])
 	end
 
-	vise.on_tick(function()
-		frames += 1
-		clock_ticks += 1
-		local now = driven_emergency_vehicle()
-		local h = car
-		if h ~= nil and now ~= h then
-			get_out(h)
-			h = nil
-		end
-		if now ~= nil and not STICK_BLIP then
-			hold_stick()
-		end
-		if now ~= nil and h == nil then
-			get_in(now)
+	-- Each tick while you're not in the car you left parked: keep its lights on.
+	local function parked_tick(now: string?)
+		local p = parked
+		if p == nil or p.car == now then
 			return
 		end
+		local h = p.car
+		if not vise.native.handle_valid(h) then
+			parked = nil
+			return
+		end
+		if now == nil and key_pressed(OFF_KEY) then
+			special_lights(h, false)
+			if LIGHTS_ONLY then
+				mute(h, false) -- off: its siren back for whoever drives it next
+			end
+			parked = nil
+			log("park mode off, lights off (" .. OFF_KEY .. " key, on foot)")
+			return
+		end
+		local on = lights_on(h)
+		if on == false then
+			if p.fixes >= PARK_FIXES then
+				parked = nil
+				log("park mode: the game keeps switching the lights off: left off")
+				return
+			end
+			p.fixes += 1
+			mute(h, true)
+			special_lights(h, true)
+			log("park mode: the lights went off while parked: back on")
+		elseif frames % AUDIO_CHECK_FRAMES == 0 then
+			if speed_of(h) > PARK_DRIVE then
+				parked = nil
+				log("park mode off (someone drove the car away)")
+			elseif sound_on(h) then
+				mute(h, true)
+			end
+		end
+	end
+
+	-- Each tick in the vehicle, before the stages: park mode on and off.
+	-- Returns true when this tick is done.
+	local function park_drive(h: string, on: boolean, speed: number): boolean
+		if not PARK_MODE then
+			return false
+		end
+		if parked == nil then
+			if park_hold == h then
+				-- You ended park mode here: it waits until the car drives or the engine starts.
+				if speed > PARK_STOPPED or (speed < PARK_STOPPED and engine_running(h)) then
+					park_hold = nil
+				end
+			elseif on and stage ~= 0 and speed < PARK_STOPPED and not engine_running(h) then
+				enter_park(h, "engine off")
+				return true
+			end
+		elseif parked.car == h and speed > PARK_DRIVE and engine_running(h) then
+			leave_park(h, "driving off")
+			return true
+		end
+		return false
+	end
+
+	-- Auto siren in the lights and siren stage, once its sound is due.
+	local function auto_siren(h: string, speed: number)
+		if not AUTO_SIREN or (parked ~= nil and parked.car == h) then
+			return
+		end
+		local mph = speed * MPH
+		if not auto_quiet and mph < AUTO_OFF_MPH then
+			auto_quiet = true
+			mute(h, true)
+			log(string.format("auto siren: quiet at %d mph (lights stay on)", math.floor(mph)))
+		elseif auto_quiet and mph > AUTO_ON_MPH then
+			auto_quiet = false
+			mute(h, false)
+			log(string.format("auto siren: sounding again at %d mph", math.floor(mph)))
+		end
+	end
+
+	-- The stage machine for the car you drive.
+	local function drive(now: string, h: string?)
 		if h == nil then
+			get_in(now)
 			return
 		end
 		if frames % KEEP_EVERY == 0 then
@@ -404,22 +855,37 @@ if armed then
 		if on == nil then
 			return
 		end
-		if off_key_pressed() then
+		if key_pressed(OFF_KEY) then
 			if on or stage ~= 0 then
-				call("VEHICLE::_SET_VEHICLE_SPECIAL_LIGHTS", "h,b->", h, false)
+				special_lights(h, false)
 				if LIGHTS_ONLY then
 					mute(h, true) -- the next tap is lights only again
 				end
 				restoring = 0
 				siren_at = nil
+				now_off(h)
 				set_stage(0, "off key")
 			end
+			return
+		end
+		local speed = if PARK_MODE or AUTO_SIREN then speed_of(h) else 0
+		if park_drive(h, on, speed) then
 			return
 		end
 		if not LIGHTS_ONLY then
 			local s = if on then 2 else 0
 			if s ~= stage then
+				if s == 0 then
+					now_off(h)
+				elseif parked ~= nil then
+					parked = nil -- the siren button: you took over
+					park_hold = h
+					log("park mode off (siren button)")
+				end
 				set_stage(s, "siren button")
+			end
+			if stage == 2 then
+				auto_siren(h, speed)
 			end
 			return
 		end
@@ -431,10 +897,27 @@ if armed then
 				if restoring == 0 then
 					mute(h, true)
 					siren_at = nil
+					now_off(h)
 					set_stage(0, "the lights didn't come back on")
 				end
 			end
 			return
+		end
+		local p = parked
+		if p ~= nil and p.car == h and not on and stage ~= 0 and horn_works
+			and (horn_seen == nil or clock() - (horn_seen :: number) > PARK_TAP_GAP) then
+			-- Parked, the lights went off and the horn button wasn't touched:
+			-- the game did it (engine off), not a tap. Back on.
+			if p.fixes >= PARK_FIXES then
+				parked = nil
+				log("park mode: the game keeps switching the lights off: left off")
+			else
+				p.fixes += 1
+				mute(h, true)
+				special_lights(h, true)
+				log("park mode: the lights went off while parked: back on")
+				return
+			end
 		end
 		if stage == 0 then
 			if on then
@@ -448,12 +931,20 @@ if armed then
 				-- the lights back on with it (the game's own scripts unmute
 				-- before they set a siren state). With quick_off the lights come
 				-- back still muted, and the sound waits for a possible 3rd tap.
+				if parked ~= nil then
+					parked = nil
+					park_hold = h
+					log("park mode off (siren button)")
+				end
+				auto_quiet = false
 				if QUICK_OFF > 0 then
 					siren_at = clock() + QUICK_OFF
+				elseif AUTO_SIREN and speed * MPH < AUTO_OFF_MPH then
+					auto_quiet = true -- slow: auto siren keeps it quiet
 				else
 					mute(h, false)
 				end
-				call("VEHICLE::_SET_VEHICLE_SPECIAL_LIGHTS", "h,b->", h, true)
+				special_lights(h, true)
 				-- Back on already? Then a tap from the next tick on is a tap,
 				-- not the lights still coming back.
 				restoring = if lights_on(h) == true then 0 else RESTORE_FRAMES
@@ -468,12 +959,47 @@ if armed then
 			local quick = siren_at ~= nil
 			siren_at = nil
 			mute(h, true)
+			now_off(h)
 			set_stage(0, if quick then "quick double tap, no siren" else "tap 3")
-		elseif siren_at ~= nil and clock() >= siren_at then
-			siren_at = nil
-			mute(h, false)
-			log("siren on")
+		elseif siren_at ~= nil then
+			if clock() >= siren_at then
+				siren_at = nil
+				if AUTO_SIREN and speed * MPH < AUTO_OFF_MPH then
+					auto_quiet = true
+					log(string.format("auto siren: quiet at %d mph (lights stay on)", math.floor(speed * MPH)))
+				else
+					mute(h, false)
+					log("siren on")
+				end
+			end
+		else
+			auto_siren(h, speed)
 		end
+	end
+
+	vise.on_tick(function()
+		frames += 1
+		clock_ticks += 1
+		local now = driven_emergency_vehicle()
+		local h = car
+		if h ~= nil and now ~= h then
+			get_out(h)
+			h = nil
+		end
+		if now ~= nil then
+			-- Lights as they were at the start of this tick (the stage, once in).
+			local lit = h ~= nil and stage ~= 0
+			if h ~= nil then
+				read_horn(lit)
+			end
+			if not STICK_BLIP or FLOODLIGHTS or airhorn_on then
+				handle_stick(now, lit)
+			end
+			drive(now, h)
+		end
+		parked_tick(now)
+		flood_key(now)
+		flood_tick(now)
 	end)
 
 	local which = if POLICE_ONLY then "a police vehicle" else "an emergency vehicle"
@@ -484,4 +1010,20 @@ if armed then
 	local off = if OFF_KEY ~= "" then "; " .. OFF_KEY .. " switches the lights off" else ""
 	local quick = if LIGHTS_ONLY and QUICK_OFF > 0 then "; from lights only, a quick double tap is off" else ""
 	log("loaded: in " .. which .. ", " .. taps .. "; " .. blip .. quick .. off)
+	local extras = {}
+	if PARK_MODE then
+		table.insert(extras, "park mode")
+	end
+	if AIRHORN then
+		table.insert(extras, "airhorn (hold the horn, lights on)")
+	end
+	if AUTO_SIREN then
+		table.insert(extras, string.format("auto siren (quiet below %d mph, back above %d mph)", AUTO_OFF_MPH, AUTO_ON_MPH))
+	end
+	if FLOODLIGHTS then
+		table.insert(extras, "floodlights (double flick down" .. (if FLOOD_KEY ~= "" then " or " .. FLOOD_KEY else "") .. ")")
+	end
+	if #extras > 0 then
+		log("also on: " .. table.concat(extras, ", "))
+	end
 end
