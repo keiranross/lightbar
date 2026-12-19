@@ -106,11 +106,15 @@ On a keyboard you can also press **O** to switch the lights off from any stage.
   next.
 - **Already lit:** get into a car whose lights are already on and Lightbar
   picks up from the stage it's in.
+- **The game switching them off:** when the lights go off without a press of
+  the siren button (the car ends up in water, say), Lightbar takes that as off,
+  not as a tap, so it never brings the siren in by itself.
 
 ### Park mode
 
 Stop with your lights on and switch the engine off, or get out and leave the
-car standing, and the lights stay on while the siren goes quiet. Drive off and
+car standing, and the lights stay on while the siren goes quiet. (Not when the
+engine dies by itself, in a crash, or the car is in water.) Drive off and
 it's back as you left it, the siren too if it was on. Tap the siren button while
 parked and Lightbar does what the tap says. On foot, **O** switches the lights
 of your parked car off. Set `park_mode` to `false` to turn it off.

@@ -151,6 +151,7 @@ local PARK_STOPPED = 1.0 -- m/s: slower than this is standing still
 local PARK_DRIVE = 2.5 -- m/s: faster than this with the engine on is driving off
 local PARK_FIXES = 5 -- times park mode puts the lights back on before it gives up
 local PARK_TAP_GAP = 0.6 -- s: lights going off this long after a horn press weren't a tap
+local PARK_ENGINE_GAP = 2.0 -- s: an engine that went off within this of standing still running = switched off
 local MPH = 2.23694 -- m/s to mph
 local DOUBLE_FLICK = 0.6 -- seconds between the starts of two flicks down
 local STICK_BACK = 0.15 -- a down-only read below this is the stick back at the centre
@@ -324,10 +325,12 @@ if armed then
 	local airhorn_broken = false -- the game didn't take it: off until the next load
 	local airhorn_lines = 0
 	local airhorn_quiet_until = 0 -- no flick counting until then (the airhorn's own stick)
+	local airhorn_checked = false -- the read-back line is written once a load
 
 	-- Park mode, auto siren, floodlights.
 	local parked: Parked? = nil
 	local park_hold: string? = nil -- you ended park mode in this car: not again until it drives or starts
+	local stopped_running: number? = nil -- the last time the car stood still with its engine running
 	local auto_quiet = false -- auto siren: the siren is quiet for the speed
 	local flood_car: string? = nil -- the car whose floodlights are on
 	local last_car: string? = nil -- the last emergency vehicle you drove
@@ -406,6 +409,19 @@ if armed then
 	local function engine_running(h: string): boolean
 		local ok, on = call("VEHICLE::GET_IS_VEHICLE_ENGINE_RUNNING", "h->b", h)
 		return not ok or on == true -- unknown: count it as running (no park mode)
+	end
+
+	local function in_water(h: string): boolean
+		local ok, wet = call("ENTITY::IS_ENTITY_IN_WATER", "h->b", h)
+		return ok and wet == true
+	end
+
+	-- The horn button is the siren button: a tap that switched the lights off
+	-- came with a press just before. With the horn read working and no press,
+	-- the game (or another script) switched them off: in water, a wreck, a
+	-- scene. Not a tap.
+	local function switched_off_by_game(): boolean
+		return horn_works and (horn_seen == nil or clock() - (horn_seen :: number) > PARK_TAP_GAP)
 	end
 
 	local function set_stage(n: number, why: string)
@@ -601,7 +617,8 @@ if armed then
 			if airhorn_ticks >= 3 and airhorn_ticks <= 5 then
 				local ok, v = call("PAD::GET_CONTROL_NORMAL", "i32,u32->f32", PLAYER_CONTROL, INPUT_VEH_MOVE_UD)
 				if ok and type(v) == "number" and v > 0.5 then
-					if airhorn_ticks == 3 then
+					if airhorn_ticks == 3 and not airhorn_checked then
+						airhorn_checked = true
 						airhorn_line(string.format("airhorn: the game reads the stick at %.2f (its horn)", v))
 					end
 				else
@@ -663,7 +680,7 @@ if armed then
 	-- Each tick in the vehicle: the horn button, for the airhorn (and for park
 	-- mode, to tell a tap from the game switching the lights off).
 	local function read_horn(lit: boolean)
-		if not AIRHORN and not PARK_MODE then
+		if not AIRHORN and not PARK_MODE and not LIGHTS_ONLY then
 			return
 		end
 		local ok, v = call("PAD::GET_CONTROL_NORMAL", "i32,u32->f32", PLAYER_CONTROL, INPUT_VEH_HORN)
@@ -741,7 +758,8 @@ if armed then
 		stop_airhorn("out of the vehicle")
 		local valid = vise.native.handle_valid(h)
 		-- Got out and left it standing with the lights on: park mode.
-		if PARK_MODE and valid and stage ~= 0 and parked == nil and park_hold ~= h and speed_of(h) < PARK_STOPPED then
+		if PARK_MODE and valid and stage ~= 0 and parked == nil and park_hold ~= h and speed_of(h) < PARK_STOPPED
+			and not in_water(h) then
 			enter_park(h, "you got out")
 		end
 		-- Lights off: the car gets its siren back for whoever drives it next.
@@ -796,6 +814,9 @@ if armed then
 			if speed_of(h) > PARK_DRIVE then
 				parked = nil
 				log("park mode off (someone drove the car away)")
+			elseif in_water(h) then
+				parked = nil
+				log("park mode off (the car is in water)")
 			elseif sound_on(h) then
 				mute(h, true)
 			end
@@ -814,13 +835,28 @@ if armed then
 				if speed > PARK_STOPPED or (speed < PARK_STOPPED and engine_running(h)) then
 					park_hold = nil
 				end
-			elseif on and stage ~= 0 and speed < PARK_STOPPED and not engine_running(h) then
-				enter_park(h, "engine off")
-				return true
+			elseif on and stage ~= 0 and speed < PARK_STOPPED then
+				-- Only an engine switched off while the car stood still with it
+				-- running: not one that died in a crash or in water.
+				local t = clock()
+				if engine_running(h) then
+					stopped_running = t
+				elseif stopped_running ~= nil and t - (stopped_running :: number) <= PARK_ENGINE_GAP and not in_water(h) then
+					stopped_running = nil
+					enter_park(h, "engine off")
+					return true
+				end
+			else
+				stopped_running = nil
 			end
-		elseif parked.car == h and speed > PARK_DRIVE and engine_running(h) then
-			leave_park(h, "driving off")
-			return true
+		elseif parked.car == h then
+			if speed > PARK_DRIVE and engine_running(h) then
+				leave_park(h, "driving off")
+				return true
+			elseif frames % AUDIO_CHECK_FRAMES == 0 and in_water(h) then
+				parked = nil
+				log("park mode off (the car is in water)")
+			end
 		end
 		return false
 	end
@@ -904,8 +940,7 @@ if armed then
 			return
 		end
 		local p = parked
-		if p ~= nil and p.car == h and not on and stage ~= 0 and horn_works
-			and (horn_seen == nil or clock() - (horn_seen :: number) > PARK_TAP_GAP) then
+		if p ~= nil and p.car == h and not on and stage ~= 0 and switched_off_by_game() then
 			-- Parked, the lights went off and the horn button wasn't touched:
 			-- the game did it (engine off), not a tap. Back on.
 			if p.fixes >= PARK_FIXES then
@@ -918,6 +953,15 @@ if armed then
 				log("park mode: the lights went off while parked: back on")
 				return
 			end
+		end
+		if stage ~= 0 and not on and switched_off_by_game() then
+			-- Off without a press of the siren button: the game did it (in water,
+			-- a wreck, a scene) or another script. Off it is; no tap counted.
+			siren_at = nil
+			mute(h, true)
+			now_off(h)
+			set_stage(0, "the game switched the lights off, no siren button press")
+			return
 		end
 		if stage == 0 then
 			if on then
